@@ -141,7 +141,8 @@ share `sifi-receiver-debug.apk` from Downloads with Bluetooth for the TV. Use
 `--run` or `--dir` to pick a specific build or folder. Run
 `scripts/prepare-apks.sh --watch` to keep Downloads updated automatically:
 after each push, once CI finishes successfully, the newest APKs overwrite the
-copies in Downloads. If Downloads is not
+copies in Downloads. Run `scripts/install-auto-update.sh` once to leave that
+watcher running in the background. If Downloads is not
 visible, run `termux-setup-storage` once.
 
 ### Web download (Downloader app, no cable or adb)

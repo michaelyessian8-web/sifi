@@ -142,7 +142,7 @@ class WifiDirectController(
         manager.createGroup(channel, config, groupActionListener(stage))
     }
 
-    private fun groupActionListener(stage: Int) =
+    private fun groupActionListener(stage: Int): WifiP2pManager.ActionListener =
         object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 onStatus("Access point created; waiting for Wi-Fi Direct to become ready…")
@@ -523,9 +523,8 @@ class WifiDirectController(
                 Int::class.javaPrimitiveType,
             ).invoke(builder, PASSPHRASE, SoftApConfiguration.SECURITY_TYPE_WPA2_PSK)
             val channelsSet = runCatching {
-                val channels = SparseIntArray().apply {
-                    put(SoftApConfiguration.BAND_2GHZ, 0)
-                }
+                // SoftApConfiguration.BAND_2GHZ (removed in API 35) is 1.
+                val channels = SparseIntArray().apply { put(1, 0) }
                 builderClass.getMethod("setChannels", SparseIntArray::class.java)
                     .invoke(builder, channels)
                 true
@@ -533,7 +532,7 @@ class WifiDirectController(
             if (!channelsSet) {
                 runCatching {
                     builderClass.getMethod("setBand", Int::class.javaPrimitiveType)
-                        .invoke(builder, SoftApConfiguration.BAND_2GHZ)
+                        .invoke(builder, 1) // BAND_2GHZ
                 }
             }
             runCatching {

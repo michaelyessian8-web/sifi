@@ -108,6 +108,22 @@ by someone changing the source:
 Wi-Fi permissions when possible, and launches the receiver. It does not run
 Gradle unless you explicitly pass `--build`.
 
+### Download both, install the phone, stage the TV
+
+`scripts/prepare-apks.sh` fetches both CI-built APKs in one step, installs the
+phone app, and stages the receiver APK for Bluetooth transfer:
+
+```bash
+scripts/prepare-apks.sh
+```
+
+On Termux it opens the phone's package installer and, when `termux-api` is
+installed, the Android share sheet for the TV APK (choose **Bluetooth**).
+Otherwise it prints the staged path and manual share steps. On a computer with
+one adb device it runs `adb install` for the phone. Use `--no-install`,
+`--no-share`, `--dir`, `--run`, or `--phone-serial` to adjust it. The script
+never builds locally.
+
 ### Wired USB
 
 Enable **Developer options > USB debugging** on the TV, connect USB, accept the

@@ -17,6 +17,8 @@ behavior still needs validation on the exact phone and onn model.
   as downloadable artifacts; tag builds publish a GitHub release.
 - [x] Add wired and wireless adb sideload scripts for the TV receiver that
   download the Actions APK by default and never require a local Gradle build.
+- [x] Add `scripts/prepare-apks.sh` to download both APKs, install the phone
+  app, and stage the receiver APK for Bluetooth transfer.
 - [x] Start the phone repeater automatically on launch, advertise the
   `Sifi Repeater` Bonjour/Wi-Fi Direct service, and auto-connect the TV with
   peer-name and single-peer fallbacks.

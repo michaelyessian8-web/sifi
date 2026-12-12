@@ -18,7 +18,8 @@ Sifi Repeater is an Android Wi-Fi Direct prototype with two apps:
 - Compare manually measured placement spots using five signal samples each.
 - Run an on-demand, low-data TCP connection-latency check for the active route.
 - Capture the screen with `MediaProjection` and H.264 `MediaCodec`.
-- Capture playback audio when Android and the source app permit it.
+- Capture playback audio across every usage Android exposes to screen capture.
+- Share the bundled receiver APK to the TV through Android's Bluetooth share sheet.
 
 The phone keeps the Wi-Fi Direct group, proxy listeners, and screen cast in
 foreground services. Rotating the phone, opening another app, or removing the
@@ -33,8 +34,9 @@ the specific VPN and device.
 
 ## TV receiver features
 
-- Scans for the phone's `Sifi Repeater` Wi-Fi Direct broadcast and connects
-  automatically when it is found.
+- Scans for the phone's `Sifi Repeater` Bonjour/Wi-Fi Direct service and
+  connects automatically when it is found. If the radio hides service names,
+  it falls back to a matching peer name or the only nearby peer.
 - Connects automatically to the phone's cast port (`9191`) once the group is up.
 - Decodes H.264 into a full-screen `SurfaceView`.
 - Plays the phone's raw 16-bit PCM audio through `AudioTrack`.
@@ -47,7 +49,7 @@ the specific VPN and device.
 1. Open Sifi Repeater on the phone; it starts the group automatically and
    advertises `Sifi Repeater`.
 2. Install and open Sifi Receiver on the TV. It scans automatically and connects
-   to the phone named `Sifi Repeater` (tap **Find Sifi phone** to retry).
+   to the phone's `Sifi Repeater` service (tap **Find Sifi phone** to retry).
 3. On the phone, tap **Start screen cast** and approve capture.
 4. The TV connects, receives the video codec configuration, and starts playback.
 
@@ -85,7 +87,9 @@ Ubuntu runner with Java 17 and Android SDK 35.
 4. Extract `sifi-receiver-debug.apk` and, if needed, `sifi-repeater-debug.apk`.
 
 The debug APKs are debug-signed. That is suitable for personal sideloading; a
-published release would need your own signing key.
+published release would need your own signing key. The phone build copies the
+matching receiver APK into its assets so the Bluetooth share button always
+offers the same receiver version.
 
 To build locally on a machine with Android SDK 35 and Java 17:
 
@@ -127,6 +131,26 @@ The pairing port and the regular adb port are different. If you already enabled
 scripts/install-tv.sh --wireless 192.168.1.42
 ```
 
+### Bluetooth transfer (no cable or adb)
+
+The phone app bundles the matching receiver APK, so it can send the installer
+without a network download. This is a file transfer, not a remote install:
+Android does not allow an APK to be installed automatically over Bluetooth.
+
+1. Pair the TV and phone in the TV's **Settings > Remotes & accessories >
+   Bluetooth** screen (or the phone's Bluetooth settings).
+2. On the phone, tap **Send receiver APK to TV via Bluetooth**.
+3. Choose **Bluetooth** in the Android share sheet, then the paired TV.
+4. Accept the incoming file on the TV.
+5. Open the TV's **Downloads** or file manager, select
+   `sifi-receiver-debug.apk`, and confirm installation. If the TV blocks it,
+   allow **Install unknown apps** for the Downloads/file-manager app.
+6. If the TV has no file manager or package installer, Bluetooth transfer
+   cannot finish the install; use USB or wireless adb instead.
+
+Some Android TV builds hide the received file or do not include a package
+installer. The Bluetooth path is best-effort and depends on the onn firmware.
+
 ### Install a downloaded Actions artifact
 
 If you do not have an Android SDK locally, download the APK from the Actions
@@ -160,12 +184,14 @@ run `adb connect` for you.
   TV's settings, but the proxy must be entered in the TV's network manager
   advanced settings. Setting a global proxy in TV settings routes all TV traffic
   through the phone; leave it unset if the phone's proxy is not reachable.
-- **Auto-connect matches the advertised name.** The TV connects automatically to
-  the first nearby device named `Sifi Repeater`. If another phone uses that name,
-  choose the correct device manually from the peer list.
-- **Playback audio capture is restricted.** Android only permits capture from
-  apps that allow it. DRM-protected audio/video, some streaming apps, and some
-  system sounds are intentionally blocked or may appear silent/black.
+- **Auto-connect prefers the advertised service.** The TV connects automatically
+  to the `Sifi Repeater` Bonjour service, then to a matching peer name, then to
+  the only nearby peer. If several phones are nearby, choose the correct device
+  manually from the peer list.
+- **Playback audio capture follows Android's platform policy.** Sifi requests
+  every usage Android exposes to playback capture, but an app can still opt out
+  at the platform level. DRM-protected audio/video and some streaming apps may
+  therefore appear silent or black; this cannot be bypassed by a normal app.
 - **Audio and video are approximately synchronized.** The stream is designed
   for bounded latency and stable playback, not frame-accurate A/V sync.
 - **One receiver at a time.** A newer connection replaces the older one.

@@ -25,40 +25,60 @@ class PlaybackAudioCapture(
 
     fun start() {
         check(!running) { "Audio capture has already been started" }
-        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .build()
-        val audioFormat = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(SAMPLE_RATE)
-            .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
-            .build()
-        val minBuffer = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_STEREO,
-            AudioFormat.ENCODING_PCM_16BIT,
-        )
-        if (minBuffer <= 0) {
-            throw IllegalStateException("Audio playback capture buffer is unavailable")
-        }
-        val recorder = AudioRecord.Builder()
-            .setAudioFormat(audioFormat)
-            .setBufferSizeInBytes(max(minBuffer, CHUNK_BYTES * 4))
-            .setAudioPlaybackCaptureConfig(captureConfig)
-            .build()
-        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
-            recorder.release()
-            throw IllegalStateException("Audio playback capture could not be initialized")
-        }
+        // Ask for every usage Android exposes to playback capture. Some apps
+        // still opt out at the platform level, but Sifi itself no longer limits
+        // capture to media/game/unknown. If a device rejects the broad rule,
+        // fall back to the three usages guaranteed on Android 10+.
+        val recorder = createRecorder(CAPTURE_USAGES)
+            ?: createRecorder(BASE_CAPTURE_USAGES)
+            ?: throw IllegalStateException("Audio playback capture could not be initialized")
         record = recorder
-        recorder.startRecording()
         running = true
         onConfig(CastAudioConfig(SAMPLE_RATE, CHANNEL_COUNT, BITS_PER_SAMPLE))
         worker = Thread(::captureLoop, "sifi-audio-capture").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    private fun createRecorder(usages: IntArray): AudioRecord? {
+        val minBuffer = AudioRecord.getMinBufferSize(
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_STEREO,
+            AudioFormat.ENCODING_PCM_16BIT,
+        )
+        if (minBuffer <= 0) return null
+        val captureConfig = runCatching {
+            AudioPlaybackCaptureConfiguration.Builder(projection).apply {
+                usages.forEach { usage -> addMatchingUsage(usage) }
+            }.build()
+        }.getOrNull() ?: return null
+        val recorder = runCatching {
+            AudioRecord.Builder()
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(AudioFormat.CHANNEL_IN_STEREO)
+                        .build(),
+                )
+                .setBufferSizeInBytes(max(minBuffer, CHUNK_BYTES * 4))
+                .setAudioPlaybackCaptureConfig(captureConfig)
+                .build()
+        }.getOrNull() ?: return null
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            return null
+        }
+        return runCatching {
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("Audio playback capture did not start")
+            }
+            recorder
+        }.getOrElse {
+            runCatching { recorder.release() }
+            null
         }
     }
 
@@ -96,5 +116,25 @@ class PlaybackAudioCapture(
         private const val BITS_PER_SAMPLE = 16
         private const val CHUNK_BYTES = 3_840
         private const val CLOSE_JOIN_MS = 500L
+
+        private val BASE_CAPTURE_USAGES = intArrayOf(
+            AudioAttributes.USAGE_MEDIA,
+            AudioAttributes.USAGE_GAME,
+            AudioAttributes.USAGE_UNKNOWN,
+        )
+
+        private val CAPTURE_USAGES = BASE_CAPTURE_USAGES + intArrayOf(
+            AudioAttributes.USAGE_ALARM,
+            AudioAttributes.USAGE_NOTIFICATION,
+            AudioAttributes.USAGE_NOTIFICATION_RINGTONE,
+            AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_REQUEST,
+            AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_INSTANT,
+            AudioAttributes.USAGE_NOTIFICATION_COMMUNICATION_DELAYED,
+            AudioAttributes.USAGE_NOTIFICATION_EVENT,
+            AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY,
+            AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE,
+            AudioAttributes.USAGE_ASSISTANCE_SONIFICATION,
+            AudioAttributes.USAGE_ASSISTANT,
+        )
     }
 }

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo
 import android.os.Build
 import android.os.Looper
 import java.net.Inet4Address
@@ -26,6 +27,7 @@ class WifiDirectController(
     private val channel = manager.initialize(context, Looper.getMainLooper(), null)
     private var registered = false
     private var proxyServer: ProxyServer? = null
+    private var advertisedService: WifiP2pDnsSdServiceInfo? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -84,17 +86,7 @@ class WifiDirectController(
             onStatus("Nearby Wi-Fi permission is required.")
             return
         }
-        runCatching {
-            manager.setDeviceName(
-                channel,
-                DEVICE_NAME,
-                object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() = Unit
-
-                    override fun onFailure(reason: Int) = Unit
-                },
-            )
-        }
+        advertiseCastService()
         manager.requestGroupInfo(channel) { group ->
             if (group == null) {
                 createGroup()
@@ -106,6 +98,7 @@ class WifiDirectController(
 
     fun stopGroup() {
         stopProxy()
+        stopAdvertisingCastService()
         manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 onClients(emptyList())
@@ -142,7 +135,41 @@ class WifiDirectController(
 
     fun close() {
         stopProxy()
+        stopAdvertisingCastService()
         unregister()
+    }
+
+    /**
+     * Advertises the stable "Sifi Repeater" Bonjour name without relying on the
+     * hidden WifiP2pManager.setDeviceName API. The TV can discover this service
+     * before a group is formed and connect by device address even when the
+     * phone's model name is something else.
+     */
+    private fun advertiseCastService() {
+        if (advertisedService != null) return
+        val serviceInfo = WifiP2pDnsSdServiceInfo.newInstance(
+            DEVICE_NAME,
+            SERVICE_TYPE,
+            mapOf("name" to DEVICE_NAME),
+        )
+        manager.addLocalService(channel, serviceInfo, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                advertisedService = serviceInfo
+            }
+
+            override fun onFailure(reason: Int) {
+                onStatus(
+                    "Could not advertise ${DEVICE_NAME} (${failureDescription(reason)}). " +
+                        "The TV can still find this phone by its device name.",
+                )
+            }
+        })
+    }
+
+    private fun stopAdvertisingCastService() {
+        val serviceInfo = advertisedService ?: return
+        advertisedService = null
+        manager.removeLocalService(channel, serviceInfo, null)
     }
 
     fun proxyStatsSnapshot(): ProxyStatsSnapshot =
@@ -249,5 +276,6 @@ class WifiDirectController(
 
     companion object {
         const val DEVICE_NAME = "Sifi Repeater"
+        const val SERVICE_TYPE = "_sifi._tcp"
     }
 }

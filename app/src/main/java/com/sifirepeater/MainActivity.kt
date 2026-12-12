@@ -3,6 +3,7 @@ package com.sifirepeater
 import android.Manifest
 import android.app.Activity
 import android.content.BroadcastReceiver
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -14,6 +15,7 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -33,6 +35,8 @@ class MainActivity : Activity() {
     private lateinit var latencyButton: Button
     private lateinit var startCastButton: Button
     private lateinit var stopCastButton: Button
+    private lateinit var shareApkButton: Button
+    private lateinit var shareApkView: TextView
     private val latencyExecutor = Executors.newSingleThreadExecutor()
     private var placementSamples = mutableListOf<Int>()
     private var placementSamplesRemaining = 0
@@ -92,6 +96,7 @@ class MainActivity : Activity() {
         latencyButton.setOnClickListener { runLatencyTest() }
         startCastButton.setOnClickListener { beginScreenCast() }
         stopCastButton.setOnClickListener { requestCastStop() }
+        shareApkButton.setOnClickListener { shareReceiverApk() }
         castStatusView.text = CastRuntimeState.status
         applyRepeaterState()
         updateCastButtons()
@@ -163,13 +168,10 @@ class MainActivity : Activity() {
             castStatusView.text = "Screen capture permission was not granted."
             return
         }
-        val audioEnabled = Build.VERSION.SDK_INT >= 29 &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         val intent = Intent(this, ScreenCastService::class.java).apply {
             action = CastServiceContract.ACTION_START
             putExtra(CastServiceContract.EXTRA_RESULT_CODE, resultCode)
             putExtra(CastServiceContract.EXTRA_RESULT_DATA, data)
-            putExtra(CastServiceContract.EXTRA_AUDIO_ENABLED, audioEnabled)
         }
         startForegroundService(intent)
         castStatusView.text = "Starting screen cast…"
@@ -219,11 +221,24 @@ class MainActivity : Activity() {
         }
         startCastButton = Button(this).apply { text = "Start screen cast" }
         stopCastButton = Button(this).apply { text = "Stop screen cast" }
+        shareApkButton = Button(this).apply {
+            text = "Send receiver APK to TV via Bluetooth"
+        }
+        shareApkView = TextView(this).apply {
+            text = "Pair the TV with this phone first. The button opens Android's share " +
+                "sheet; choose Bluetooth and the TV. Accept the file on the TV, then open " +
+                "Downloads and install it. Android TV may require enabling \"Install " +
+                "unknown apps\" for the file manager. Bluetooth cannot install the APK " +
+                "by itself."
+            textSize = 14f
+            setPadding(0, 8, 0, 16)
+        }
         val castNote = TextView(this).apply {
             text = "Start the Wi-Fi Direct group, connect the Sifi Receiver app on the " +
                 "TV, then start the screen cast and approve capture. Playback audio is " +
-                "captured only when Android and the source app allow it. DRM-protected " +
-                "video may appear black, and audio/video sync is approximate."
+                "captured through Android for every usage the platform exposes. Apps " +
+                "that explicitly opt out may stay silent, DRM video may appear black, " +
+                "and audio/video sync is approximate."
             textSize = 14f
             setPadding(0, 8, 0, 16)
         }
@@ -278,6 +293,8 @@ class MainActivity : Activity() {
             castStatusView,
             startCastButton,
             stopCastButton,
+            shareApkButton,
+            shareApkView,
             castNote,
             signalTitle,
             signalView,
@@ -395,6 +412,40 @@ class MainActivity : Activity() {
         CastRuntimeState.status = "Screen cast stopped."
         castStatusView.text = CastRuntimeState.status
         updateCastButtons()
+    }
+
+    private fun shareReceiverApk() {
+        val assetNames = assets.list("").orEmpty().toSet()
+        if (ReceiverApkProvider.APK_NAME !in assetNames) {
+            shareApkView.text = "The receiver APK is not bundled in this build. " +
+                "Download sifi-receiver-debug.apk from the GitHub Actions artifact " +
+                "and send it with a file-transfer app instead."
+            return
+        }
+        val apk = File(cacheDir, ReceiverApkProvider.APK_NAME)
+        val copied = runCatching {
+            assets.open(ReceiverApkProvider.APK_NAME).use { input ->
+                apk.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        if (copied.isFailure) {
+            shareApkView.text = "Could not prepare the receiver APK: " +
+                (copied.exceptionOrNull()?.message ?: "storage error")
+            return
+        }
+        val uri = ReceiverApkProvider.uriFor(this)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = ReceiverApkProvider.APK_MIME_TYPE
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("Sifi Receiver APK", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching {
+            startActivity(Intent.createChooser(send, "Send Sifi Receiver to the TV"))
+        }.onFailure { error ->
+            shareApkView.text = "No share target is available: " +
+                (error.message ?: "choose a file-transfer app")
+        }
     }
 
     private fun updateCastButtons() {

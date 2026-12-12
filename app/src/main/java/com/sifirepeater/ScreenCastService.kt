@@ -189,10 +189,7 @@ class ScreenCastService : Service() {
         }
         registerDisplayListener()
         acquireWakeLock()
-        startAudioIfAvailable(
-            mediaProjection,
-            isAudioRequested(intent),
-        )
+        startAudioIfAvailable(mediaProjection)
         updateStatus(
             "Screen cast is live at ${bindAddress.hostAddress}:$SIFI_CAST_PORT. " +
                 "Waiting for a receiver.",
@@ -255,10 +252,14 @@ class ScreenCastService : Service() {
         }
     }
 
-    private fun startAudioIfAvailable(mediaProjection: MediaProjection, enabled: Boolean) {
-        if (!enabled || Build.VERSION.SDK_INT < 29) return
+    private fun startAudioIfAvailable(mediaProjection: MediaProjection) {
+        if (Build.VERSION.SDK_INT < 29) return
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            updateStatus("Screen cast is live without audio (microphone permission not granted).", true)
+            updateStatus(
+                "Screen cast is live without audio; grant microphone permission and restart " +
+                    "the cast to capture playback audio.",
+                true,
+            )
             return
         }
         val capture = PlaybackAudioCapture(
@@ -358,11 +359,6 @@ class ScreenCastService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
-
-    private fun isAudioRequested(intent: Intent): Boolean =
-        Build.VERSION.SDK_INT >= 29 &&
-            intent.getBooleanExtra(CastServiceContract.EXTRA_AUDIO_ENABLED, false) &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun buildNotification(message: String): Notification {
         val openIntent = Intent(this, MainActivity::class.java).apply {

@@ -12,6 +12,7 @@ import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
 import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceRequest
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -43,6 +44,21 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     private var groupOwnerHost: String? = null
     private var lastAutoConnectAddress: String? = null
     private var autoScanStarted = false
+    private var serviceRequestAdded = false
+
+    private val dnsSdListener = object : WifiP2pManager.DnsSdServiceResponseListener {
+        override fun onDnsSdServiceAvailable(
+            instanceName: String?,
+            registrationType: String?,
+            srcDevice: WifiP2pDevice?,
+        ) {
+            val device = srcDevice ?: return
+            val nameMatches = instanceName?.equals(AUTO_CONNECT_NAME, ignoreCase = true) == true ||
+                registrationType?.startsWith(SERVICE_TYPE, ignoreCase = true) == true
+            if (!nameMatches) return
+            autoConnectTo(device)
+        }
+    }
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -105,6 +121,7 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             statusView.text = "Wi-Fi Direct connection was lost. Reopen this app and scan again."
         }
         p2pAvailable = true
+        configureServiceDiscovery()
         if (!hasP2pPermission()) {
             requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
         }
@@ -268,22 +285,62 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
         registered = false
     }
 
+    private fun configureServiceDiscovery() {
+        if (!p2pAvailable) return
+        manager.setDnsSdResponseListeners(channel, dnsSdListener, null)
+        addServiceRequest()
+    }
+
+    private fun addServiceRequest() {
+        if (!hasP2pPermission() || serviceRequestAdded) return
+        val request = WifiP2pDnsSdServiceRequest.newInstance(SERVICE_TYPE)
+        manager.addServiceRequest(channel, request, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                serviceRequestAdded = true
+            }
+
+            override fun onFailure(reason: Int) {
+                serviceRequestAdded = false
+            }
+        })
+    }
+
     private fun discoverPhones() {
         if (!p2pAvailable) {
             statusView.text = "Wi-Fi Direct is unavailable on this device."
             return
         }
         if (ReceiverPlaybackController.active) return
-        statusView.text = "Searching for nearby Wi-Fi Direct devices…"
+        statusView.text = "Searching for the Sifi phone…"
+        addServiceRequest()
         manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
-                statusView.text = "Searching for nearby Wi-Fi Direct devices…"
+                statusView.text = "Searching for the Sifi phone…"
             }
 
             override fun onFailure(reason: Int) {
                 statusView.text = "Could not search for peers (reason $reason)."
             }
         })
+        manager.discoverServices(channel, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() = Unit
+
+            override fun onFailure(reason: Int) {
+                // Peer discovery is still running, so keep the fallback path.
+            }
+        })
+    }
+
+    private fun autoConnectTo(device: WifiP2pDevice) {
+        runOnUiThread {
+            if (!p2pAvailable || ReceiverPlaybackController.active) return@runOnUiThread
+            if (groupOwnerHost != null || device.deviceAddress == lastAutoConnectAddress) {
+                return@runOnUiThread
+            }
+            lastAutoConnectAddress = device.deviceAddress
+            statusView.text = "Sifi phone found; connecting automatically…"
+            connectTo(device)
+        }
     }
 
     private fun requestPeers() {
@@ -307,9 +364,16 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             sifiDevice != null &&
             sifiDevice.deviceAddress != lastAutoConnectAddress
         ) {
-            lastAutoConnectAddress = sifiDevice.deviceAddress
-            statusView.text = "Sifi phone found; connecting automatically…"
-            connectTo(sifiDevice)
+            autoConnectTo(sifiDevice)
+            return
+        }
+        if (groupOwnerHost == null &&
+            devices.deviceList.size == 1 &&
+            devices.deviceList.first().deviceAddress != lastAutoConnectAddress
+        ) {
+            // The radio may hide the advertised name on some TV models. With a
+            // single candidate, connect anyway so the Sifi phone is still usable.
+            autoConnectTo(devices.deviceList.first())
             return
         }
         statusView.text = "Choose the Sifi phone from nearby devices."
@@ -489,5 +553,6 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     companion object {
         private const val PERMISSION_REQUEST = 70
         private const val AUTO_CONNECT_NAME = "Sifi Repeater"
+        private const val SERVICE_TYPE = "_sifi._tcp"
     }
 }

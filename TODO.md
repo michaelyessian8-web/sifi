@@ -9,7 +9,7 @@ behavior still needs validation on the exact phone and onn model.
 - [x] Implement a framed, bounded-latency media transport over the Wi-Fi Direct
   group with explicit session setup and disconnect handling.
 - [x] Add a phone foreground service using MediaProjection and MediaCodec for
-  screen video; capture playback audio where Android and the source app permit.
+  screen video; request playback audio across all usages Android exposes.
 - [x] Decode and render the media stream in the onn receiver app.
 - [x] Keep TV audio playing after the Activity is paused, its surface is
   destroyed, or the task is removed, until the user explicitly stops it.
@@ -17,12 +17,17 @@ behavior still needs validation on the exact phone and onn model.
   as downloadable artifacts; tag builds publish a GitHub release.
 - [x] Add wired and wireless adb sideload scripts for the TV receiver.
 - [x] Start the phone repeater automatically on launch, advertise the
-  `Sifi Repeater` Wi-Fi Direct name, and auto-connect the TV to that broadcast.
+  `Sifi Repeater` Bonjour/Wi-Fi Direct service, and auto-connect the TV with
+  peer-name and single-peer fallbacks.
+- [x] Bundle the receiver APK in the phone app and share it through Android's
+  Bluetooth share sheet for TVs without adb access.
 - [x] Show the phone's proxy addresses on the receiver and provide an
   **Open TV network settings** button for manual advanced proxy setup.
 - [x] Confirm the GitHub Actions build is green on the repository
   ([run 49008792330](https://github.com/michaelyessian8-web/sifi/actions/runs/49008792330)).
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
+- [ ] Test Bluetooth pairing/transfer and whether the onn firmware exposes a
+  Downloads/file-manager package installer for the received APK.
 - [ ] Verify the TV finds the `Sifi Repeater` broadcast and connects without a
   manual peer tap; verify the peer list fallback when auto-connect fails.
 - [ ] Verify the proxy can be entered for the direct connection in the TV's

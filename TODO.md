@@ -16,7 +16,8 @@ behavior still needs validation on the exact phone and onn model.
 - [x] Add a GitHub Actions workflow that builds both debug APKs and uploads them
   as downloadable artifacts; tag builds publish a GitHub release.
 - [x] Add wired and wireless adb sideload scripts for the TV receiver.
-- [ ] Confirm the GitHub Actions build is green on the repository.
+- [x] Confirm the GitHub Actions build is green on the repository
+  ([run 49008792330](https://github.com/michaelyessian8-web/sifi/actions/runs/49008792330)).
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test phone Wi-Fi STA plus Wi-Fi Direct concurrency on the target phone;
   do not claim upstream internet remains available unless verified.

@@ -106,7 +106,7 @@ class ScreenVideoEncoder(
             .getOrDefault(width)
         val actualHeight = runCatching { outputFormat.getInteger(MediaFormat.KEY_HEIGHT) }
             .getOrDefault(height)
-        val csd0 = outputFormat.getByteBuffer("csd-0")?.copyBytes().orEmpty()
+        val csd0 = outputFormat.getByteBuffer("csd-0")?.copyBytes() ?: ByteArray(0)
         val csd1 = outputFormat.getByteBuffer("csd-1")?.copyBytes()
         onConfig(
             CastVideoConfig(

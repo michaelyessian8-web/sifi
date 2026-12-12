@@ -330,9 +330,9 @@ class ProxyServer(
         private const val SOCKS_VERSION: Byte = 5
         private const val NO_AUTH_METHOD: Byte = 0
         private const val CONNECT_COMMAND: Byte = 1
-        private const val IPV4_TYPE = 1
-        private const val DOMAIN_TYPE = 3
-        private const val IPV6_TYPE = 4
+        private const val IPV4_TYPE: Byte = 1
+        private const val DOMAIN_TYPE: Byte = 3
+        private const val IPV6_TYPE: Byte = 4
         private const val SUCCESS: Byte = 0
         private const val CONNECTION_REFUSED: Byte = 5
         private const val COMMAND_UNSUPPORTED: Byte = 7

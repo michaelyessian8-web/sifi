@@ -1,23 +1,26 @@
 # Sifi Direct Cast follow-up
 
-The `receiver` app currently provides a Wi-Fi Direct discovery/connection
-compatibility probe only. It does not receive or display media.
+The phone and TV now contain the end-to-end screen-cast implementation. The
+build is produced by the **Build APKs** GitHub Actions workflow. Hardware
+behavior still needs validation on the exact phone and onn model.
 
-- [ ] Add phone-side cast controls in `MainActivity.kt` for receiver discovery,
+- [x] Add phone-side cast controls in `MainActivity.kt` for receiver discovery,
   screen-capture consent, and session start/stop.
-- [ ] Implement a framed, bounded-latency media transport over the Wi-Fi Direct
+- [x] Implement a framed, bounded-latency media transport over the Wi-Fi Direct
   group with explicit session setup and disconnect handling.
-- [ ] Add a phone foreground service using MediaProjection and MediaCodec for
+- [x] Add a phone foreground service using MediaProjection and MediaCodec for
   screen video; capture playback audio where Android and the source app permit.
-- [ ] Decode and render the media stream in the onn receiver app.
-- [ ] Build both modules and fix any platform/API issues once Gradle and the
-  Android SDK are available.
+- [x] Decode and render the media stream in the onn receiver app.
+- [x] Keep TV audio playing after the Activity is paused, its surface is
+  destroyed, or the task is removed, until the user explicitly stops it.
+- [x] Add a GitHub Actions workflow that builds both debug APKs and uploads them
+  as downloadable artifacts; tag builds publish a GitHub release.
+- [x] Add wired and wireless adb sideload scripts for the TV receiver.
+- [ ] Confirm the GitHub Actions build is green on the repository.
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test phone Wi-Fi STA plus Wi-Fi Direct concurrency on the target phone;
   do not claim upstream internet remains available unless verified.
 - [ ] Verify the TV gets no internet route, and document DRM-protected content
   and playback-audio capture limitations.
-
-The current environment could not edit the existing phone activity or run an
-Android build, and no onn device or target phone was available for hardware
-validation.
+- [ ] Validate real-device audio routing (HDMI/TV speakers), underrun behavior,
+  A/V synchronization, and background playback on the target hardware.

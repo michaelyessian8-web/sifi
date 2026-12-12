@@ -2,7 +2,12 @@ package com.sifirepeater
 
 import android.Manifest
 import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
@@ -12,71 +17,97 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private lateinit var controller: WifiDirectController
     private lateinit var signalMonitor: WifiSignalMonitor
     private lateinit var statusView: TextView
     private lateinit var clientsView: TextView
     private lateinit var endpointView: TextView
+    private lateinit var peersView: TextView
     private lateinit var signalView: TextView
     private lateinit var placementView: TextView
     private lateinit var latencyView: TextView
+    private lateinit var castStatusView: TextView
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
+    private lateinit var findReceiverButton: Button
     private lateinit var placementButton: Button
     private lateinit var latencyButton: Button
+    private lateinit var startCastButton: Button
+    private lateinit var stopCastButton: Button
     private val latencyExecutor = Executors.newSingleThreadExecutor()
     private var placementSamples = mutableListOf<Int>()
     private var placementSamplesRemaining = 0
     private var bestPlacementRssi: Int? = null
     private var latestSignalRssi: Int? = null
+    private var groupReady = false
+    private var castStatusReceiverRegistered = false
+    private var repeaterStatusReceiverRegistered = false
+
+    private val castStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val status = intent?.getStringExtra(CastServiceContract.EXTRA_STATUS) ?: return
+            CastRuntimeState.active =
+                intent.getBooleanExtra(CastServiceContract.EXTRA_ACTIVE, false)
+            CastRuntimeState.status = status
+            castStatusView.text = status
+            updateCastButtons()
+        }
+    }
+
+    private val repeaterStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent == null) return
+            RepeaterRuntimeState.running =
+                intent.getBooleanExtra(RepeaterServiceContract.EXTRA_RUNNING, false)
+            RepeaterRuntimeState.status =
+                intent.getStringExtra(RepeaterServiceContract.EXTRA_STATUS)
+                    ?: RepeaterRuntimeState.status
+            RepeaterRuntimeState.endpoint =
+                intent.getStringExtra(RepeaterServiceContract.EXTRA_ENDPOINT)
+            RepeaterRuntimeState.clients =
+                intent.getStringArrayListExtra(RepeaterServiceContract.EXTRA_CLIENTS).orEmpty()
+            RepeaterRuntimeState.peers =
+                intent.getStringArrayListExtra(RepeaterServiceContract.EXTRA_PEERS).orEmpty()
+            applyRepeaterState()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         buildUi()
         signalMonitor = WifiSignalMonitor(this, ::updateSignal)
-        controller = WifiDirectController(
-            context = this,
-            onStatus = { status -> runOnUiThread { statusView.text = status } },
-            onClients = { clients ->
-                runOnUiThread {
-                    clientsView.text = if (clients.isEmpty()) {
-                        "No client devices connected"
-                    } else {
-                        clients.joinToString(
-                            prefix = "Connected devices (${clients.size}):\n",
-                            separator = "\n",
-                        )
-                    }
-                }
-            },
-            onEndpoint = { address ->
-                runOnUiThread {
-                    endpointView.text = address?.let {
-                        "Proxy endpoints\nHTTP CONNECT: http://$it:8080\nSOCKS5 TCP: $it:1080"
-                    } ?: "Proxy endpoints unavailable"
-                }
-            },
-        )
 
         startButton.setOnClickListener {
             if (hasRequiredPermissions()) {
-                controller.createGroup()
+                startRepeater()
             } else {
                 requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
             }
         }
-        stopButton.setOnClickListener { controller.stopGroup() }
+        stopButton.setOnClickListener {
+            if (CastRuntimeState.active) requestCastStop()
+            stopRepeater()
+        }
+        findReceiverButton.setOnClickListener { discoverReceivers() }
         placementButton.setOnClickListener { startPlacementMeasurement() }
         latencyButton.setOnClickListener { runLatencyTest() }
+        startCastButton.setOnClickListener { beginScreenCast() }
+        stopCastButton.setOnClickListener { requestCastStop() }
+        castStatusView.text = CastRuntimeState.status
+        applyRepeaterState()
+        updateCastButtons()
     }
 
     override fun onResume() {
         super.onResume()
-        if (::controller.isInitialized) controller.register()
+        registerStatusReceivers()
+        castStatusView.text = CastRuntimeState.status
+        applyRepeaterState()
+        updateCastButtons()
         if (::signalMonitor.isInitialized) signalMonitor.start()
     }
 
     override fun onPause() {
+        unregisterStatusReceivers()
         if (::signalMonitor.isInitialized) signalMonitor.stop()
         if (placementSamplesRemaining > 0) {
             placementSamplesRemaining = 0
@@ -84,12 +115,10 @@ class MainActivity : Activity() {
             placementButton.isEnabled = true
             placementView.text = "Placement measurement paused; measure this spot again when ready."
         }
-        if (::controller.isInitialized) controller.unregister()
         super.onPause()
     }
 
     override fun onDestroy() {
-        if (::controller.isInitialized) controller.close()
         latencyExecutor.shutdownNow()
         super.onDestroy()
     }
@@ -100,13 +129,35 @@ class MainActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == PERMISSION_REQUEST) {
-            if (hasRequiredPermissions()) {
-                controller.createGroup()
-            } else {
-                statusView.text = "Nearby Wi-Fi permission is required to create a group."
+        when (requestCode) {
+            PERMISSION_REQUEST -> {
+                if (hasRequiredPermissions()) {
+                    startRepeater()
+                } else {
+                    statusView.text = "Nearby Wi-Fi permission is required to create a group."
+                }
             }
+            CAST_PERMISSION_REQUEST -> requestScreenCapture()
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != SCREEN_CAPTURE_REQUEST) return
+        if (resultCode != RESULT_OK || data == null) {
+            castStatusView.text = "Screen capture permission was not granted."
+            return
+        }
+        val audioEnabled = Build.VERSION.SDK_INT >= 29 &&
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val intent = Intent(this, ScreenCastService::class.java).apply {
+            action = CastServiceContract.ACTION_START
+            putExtra(CastServiceContract.EXTRA_RESULT_CODE, resultCode)
+            putExtra(CastServiceContract.EXTRA_RESULT_DATA, data)
+            putExtra(CastServiceContract.EXTRA_AUDIO_ENABLED, audioEnabled)
+        }
+        startForegroundService(intent)
+        castStatusView.text = "Starting screen cast…"
     }
 
     private fun buildUi() {
@@ -119,7 +170,7 @@ class MainActivity : Activity() {
             textSize = 28f
         }
         statusView = TextView(this).apply {
-            text = "Ready to create a Wi-Fi Direct group"
+            text = RepeaterRuntimeState.status
             textSize = 16f
             setPadding(0, 20, 0, 16)
         }
@@ -134,6 +185,32 @@ class MainActivity : Activity() {
             text = "No client devices connected"
             textSize = 16f
             setPadding(0, 12, 0, 16)
+        }
+        val receiverTitle = TextView(this).apply {
+            text = "Screen cast"
+            textSize = 20f
+            setPadding(0, 20, 0, 8)
+        }
+        findReceiverButton = Button(this).apply { text = "Find nearby receivers" }
+        peersView = TextView(this).apply {
+            text = "Receiver discovery has not run."
+            textSize = 14f
+            setPadding(0, 4, 0, 12)
+        }
+        castStatusView = TextView(this).apply {
+            text = CastRuntimeState.status
+            textSize = 16f
+            setPadding(0, 8, 0, 8)
+        }
+        startCastButton = Button(this).apply { text = "Start screen cast" }
+        stopCastButton = Button(this).apply { text = "Stop screen cast" }
+        val castNote = TextView(this).apply {
+            text = "Start the Wi-Fi Direct group, connect the Sifi Receiver app on the " +
+                "TV, then start the screen cast and approve capture. Playback audio is " +
+                "captured only when Android and the source app allow it. DRM-protected " +
+                "video may appear black, and audio/video sync is approximate."
+            textSize = 14f
+            setPadding(0, 8, 0, 16)
         }
         val signalTitle = TextView(this).apply {
             text = "Placement and connection quality"
@@ -180,6 +257,13 @@ class MainActivity : Activity() {
             stopButton,
             endpointView,
             clientsView,
+            receiverTitle,
+            findReceiverButton,
+            peersView,
+            castStatusView,
+            startCastButton,
+            stopCastButton,
+            castNote,
             signalTitle,
             signalView,
             placementButton,
@@ -193,6 +277,146 @@ class MainActivity : Activity() {
             .forEach(content::addView)
         val scrollView = ScrollView(this).apply { addView(content) }
         setContentView(scrollView)
+    }
+
+    private fun startRepeater() {
+        startForegroundService(
+            Intent(this, RepeaterService::class.java)
+                .setAction(RepeaterServiceContract.ACTION_START),
+        )
+        statusView.text = "Starting repeater…"
+    }
+
+    private fun stopRepeater() {
+        startService(
+            Intent(this, RepeaterService::class.java)
+                .setAction(RepeaterServiceContract.ACTION_STOP),
+        )
+        RepeaterRuntimeState.running = false
+        RepeaterRuntimeState.endpoint = null
+        RepeaterRuntimeState.clients = emptyList()
+        RepeaterRuntimeState.peers = emptyList()
+        RepeaterRuntimeState.status = "Repeater stopped."
+        applyRepeaterState()
+    }
+
+    private fun discoverReceivers() {
+        if (!RepeaterRuntimeState.running) {
+            peersView.text = "Start the repeater before searching for receivers."
+            return
+        }
+        startService(
+            Intent(this, RepeaterService::class.java)
+                .setAction(RepeaterServiceContract.ACTION_DISCOVER),
+        )
+    }
+
+    private fun applyRepeaterState() {
+        statusView.text = RepeaterRuntimeState.status
+        clientsView.text = if (RepeaterRuntimeState.clients.isEmpty()) {
+            "No client devices connected"
+        } else {
+            RepeaterRuntimeState.clients.joinToString(
+                prefix = "Connected devices (${RepeaterRuntimeState.clients.size}):\n",
+                separator = "\n",
+            )
+        }
+        endpointView.text = RepeaterRuntimeState.endpoint?.let {
+            "Proxy endpoints\nHTTP CONNECT: http://$it:8080\nSOCKS5 TCP: $it:1080"
+        } ?: "Proxy endpoints unavailable"
+        peersView.text = if (RepeaterRuntimeState.peers.isEmpty()) {
+            "No nearby Wi-Fi Direct devices found."
+        } else {
+            RepeaterRuntimeState.peers.joinToString(
+                prefix = "Nearby Wi-Fi Direct devices (${RepeaterRuntimeState.peers.size}):\n",
+                separator = "\n",
+            )
+        }
+        groupReady = RepeaterRuntimeState.endpoint != null
+        startButton.isEnabled = !RepeaterRuntimeState.running
+        stopButton.isEnabled = RepeaterRuntimeState.running
+        findReceiverButton.isEnabled = groupReady
+        updateCastButtons()
+    }
+
+    private fun beginScreenCast() {
+        if (!groupReady) {
+            castStatusView.text = "Start the Wi-Fi Direct group before casting."
+            return
+        }
+        if (CastRuntimeState.active) {
+            castStatusView.text = "Screen casting is already running."
+            return
+        }
+        if (!hasRequiredPermissions()) {
+            requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
+            return
+        }
+        if (hasCastPermissions()) {
+            requestScreenCapture()
+        } else {
+            requestPermissions(castPermissions(), CAST_PERMISSION_REQUEST)
+        }
+    }
+
+    private fun requestScreenCapture() {
+        if (!groupReady) {
+            castStatusView.text = "Start the Wi-Fi Direct group before casting."
+            return
+        }
+        val projectionManager = getSystemService(MediaProjectionManager::class.java)
+        startActivityForResult(
+            projectionManager.createScreenCaptureIntent(),
+            SCREEN_CAPTURE_REQUEST,
+        )
+    }
+
+    private fun requestCastStop() {
+        startService(
+            Intent(this, ScreenCastService::class.java)
+                .setAction(CastServiceContract.ACTION_STOP),
+        )
+        CastRuntimeState.active = false
+        CastRuntimeState.status = "Screen cast stopped."
+        castStatusView.text = CastRuntimeState.status
+        updateCastButtons()
+    }
+
+    private fun updateCastButtons() {
+        startCastButton.isEnabled = groupReady && !CastRuntimeState.active
+        stopCastButton.isEnabled = CastRuntimeState.active
+    }
+
+    private fun registerStatusReceivers() {
+        if (!castStatusReceiverRegistered) {
+            registerReceiverCompat(castStatusReceiver, CastServiceContract.ACTION_STATUS)
+            castStatusReceiverRegistered = true
+        }
+        if (!repeaterStatusReceiverRegistered) {
+            registerReceiverCompat(repeaterStatusReceiver, RepeaterServiceContract.ACTION_STATUS)
+            repeaterStatusReceiverRegistered = true
+        }
+    }
+
+    private fun registerReceiverCompat(receiver: BroadcastReceiver, action: String) {
+        val filter = IntentFilter(action)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
+        }
+    }
+
+    private fun unregisterStatusReceivers() {
+        if (castStatusReceiverRegistered) {
+            unregisterReceiver(castStatusReceiver)
+            castStatusReceiverRegistered = false
+        }
+        if (repeaterStatusReceiverRegistered) {
+            unregisterReceiver(repeaterStatusReceiver)
+            repeaterStatusReceiverRegistered = false
+        }
     }
 
     private fun updateSignal(sample: WifiSignalSample?) {
@@ -310,8 +534,26 @@ class MainActivity : Activity() {
             arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
         }
 
+    private fun hasCastPermissions(): Boolean =
+        castPermissions().all {
+            checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun castPermissions(): Array<String> {
+        val permissions = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= 29) {
+            permissions += Manifest.permission.RECORD_AUDIO
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            permissions += Manifest.permission.POST_NOTIFICATIONS
+        }
+        return permissions.toTypedArray()
+    }
+
     companion object {
         private const val PERMISSION_REQUEST = 41
+        private const val CAST_PERMISSION_REQUEST = 42
+        private const val SCREEN_CAPTURE_REQUEST = 43
         private const val PLACEMENT_SAMPLE_COUNT = 5
     }
 }

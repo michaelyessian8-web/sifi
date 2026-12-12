@@ -19,6 +19,7 @@ class WifiDirectController(
     private val onStatus: (String) -> Unit,
     private val onClients: (List<String>) -> Unit,
     private val onEndpoint: (String?) -> Unit,
+    private val onPeers: (List<String>) -> Unit = {},
 ) {
     private val manager =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
@@ -30,6 +31,7 @@ class WifiDirectController(
         override fun onReceive(context: Context?, intent: Intent?) {
             when (intent?.action) {
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> refreshGroup()
+                WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> requestPeers()
                 WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> Unit
             }
         }
@@ -39,6 +41,7 @@ class WifiDirectController(
         if (registered) return
         val filter = IntentFilter().apply {
             addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+            addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
             addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -75,17 +78,53 @@ class WifiDirectController(
         })
     }
 
+    /** Resumes an existing group or creates one when the service starts. */
+    fun startGroup() {
+        if (!hasPermission()) {
+            onStatus("Nearby Wi-Fi permission is required.")
+            return
+        }
+        manager.requestGroupInfo(channel) { group ->
+            if (group == null) {
+                createGroup()
+            } else {
+                updateGroup(group)
+            }
+        }
+    }
+
     fun stopGroup() {
         stopProxy()
         manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 onClients(emptyList())
+                onPeers(emptyList())
                 onEndpoint(null)
                 onStatus("Repeater stopped")
             }
 
             override fun onFailure(reason: Int) {
                 onStatus("Could not stop group (${failureDescription(reason)}).")
+            }
+        })
+    }
+
+    fun discoverReceivers() {
+        if (!hasPermission()) {
+            onStatus("Nearby Wi-Fi permission is required to find receivers.")
+            return
+        }
+        onStatus("Searching for nearby Wi-Fi Direct receivers…")
+        manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                onStatus("Searching for nearby Wi-Fi Direct receivers…")
+            }
+
+            override fun onFailure(reason: Int) {
+                onStatus(
+                    "Could not search for receivers (${failureDescription(reason)}). " +
+                        "Some phones cannot scan while hosting a group.",
+                )
             }
         })
     }
@@ -113,6 +152,17 @@ class WifiDirectController(
                 return@requestGroupInfo
             }
             updateGroup(group)
+        }
+    }
+
+    private fun requestPeers() {
+        if (!hasPermission()) return
+        manager.requestPeers(channel) { peers ->
+            onPeers(
+                peers.deviceList.map { device ->
+                    device.deviceName?.takeIf(String::isNotBlank) ?: device.deviceAddress
+                },
+            )
         }
     }
 

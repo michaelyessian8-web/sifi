@@ -15,18 +15,29 @@ import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.view.View
+import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
-class ReceiverActivity : Activity() {
+class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     private lateinit var manager: WifiP2pManager
     private lateinit var channel: WifiP2pManager.Channel
     private lateinit var statusView: TextView
     private lateinit var peersLayout: LinearLayout
+    private lateinit var scanButton: Button
+    private lateinit var streamButton: Button
+    private lateinit var stopButton: Button
+    private lateinit var videoView: SurfaceView
     private var registered = false
     private var p2pAvailable = false
+    private var surfaceReady = false
+    private var groupOwnerHost: String? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -38,15 +49,43 @@ class ReceiverActivity : Activity() {
                         WifiP2pManager.EXTRA_WIFI_STATE,
                         WifiP2pManager.WIFI_P2P_STATE_DISABLED,
                     ) == WifiP2pManager.WIFI_P2P_STATE_ENABLED
-                    if (!enabled) statusView.text = "Wi-Fi Direct is disabled on this device."
+                    if (!enabled) {
+                        stopStream("Wi-Fi Direct is disabled on this device.")
+                        groupOwnerHost = null
+                    }
                 }
+            }
+        }
+    }
+
+    private val surfaceCallback = object : SurfaceHolder.Callback {
+        override fun surfaceCreated(holder: SurfaceHolder) {
+            surfaceReady = true
+            if (ReceiverPlaybackController.active) {
+                ReceiverPlaybackController.attachSurface(holder.surface)
+            } else {
+                maybeStartStream()
+            }
+        }
+
+        override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
+
+        override fun surfaceDestroyed(holder: SurfaceHolder) {
+            surfaceReady = false
+            if (ReceiverPlaybackController.active) {
+                ReceiverPlaybackController.detachSurface(holder.surface)
+                statusView.text = "Video hidden; audio continues in the background."
+            } else {
+                showControls()
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
+        ReceiverPlaybackController.addListener(this)
         if (!packageManager.hasSystemFeature("android.hardware.wifi.direct")) {
             statusView.text = "This onn device does not advertise Wi-Fi Direct support."
             return
@@ -66,11 +105,40 @@ class ReceiverActivity : Activity() {
     override fun onResume() {
         super.onResume()
         registerP2pReceiver()
+        if (ReceiverPlaybackController.active) {
+            startKeepAliveService()
+            if (groupOwnerHost == null && p2pAvailable && hasP2pPermission()) {
+                requestConnectionInfo()
+            } else {
+                prepareVideo()
+            }
+        } else if (p2pAvailable && hasP2pPermission()) {
+            requestConnectionInfo()
+        }
     }
 
     override fun onPause() {
+        // Deliberately leave playback running. The keep-alive service and the
+        // process-scoped controller continue audio while the TV is idle.
         unregisterP2pReceiver()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        ReceiverPlaybackController.removeListener(this)
+        unregisterP2pReceiver()
+        super.onDestroy()
+    }
+
+    override fun onPlaybackState(active: Boolean, status: String) {
+        runOnUiThread {
+            statusView.text = status
+            if (active) {
+                showVideo()
+            } else {
+                showControls()
+            }
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -94,25 +162,63 @@ class ReceiverActivity : Activity() {
             textSize = 22f
             setPadding(24, 24, 24, 24)
         }
-        val scanButton = Button(this).apply {
+        scanButton = Button(this).apply {
             text = "Find Sifi phone"
             setOnClickListener {
                 if (hasP2pPermission()) discoverPhones()
                 else requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
             }
         }
+        streamButton = Button(this).apply {
+            text = "Start smart TV stream"
+            visibility = View.GONE
+            setOnClickListener {
+                if (groupOwnerHost == null) {
+                    statusView.text = "Connect to the phone's Wi-Fi Direct group first."
+                } else {
+                    prepareVideo()
+                }
+            }
+        }
+        stopButton = Button(this).apply {
+            text = "Stop smart TV stream"
+            visibility = View.GONE
+            setOnClickListener { stopStream("Stream stopped by user.") }
+        }
         peersLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 8, 24, 24)
+        }
+        videoView = SurfaceView(this).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            holder.addCallback(surfaceCallback)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
             addView(statusView)
             addView(scanButton)
+            addView(streamButton)
+            addView(stopButton)
             addView(peersLayout)
         }
-        setContentView(ScrollView(this).apply { addView(content) })
+        val controls = ScrollView(this).apply { addView(content) }
+        val root = FrameLayout(this).apply {
+            addView(videoView)
+            addView(
+                controls,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                ),
+            )
+        }
+        setContentView(root)
+        showControls()
     }
 
     private fun registerP2pReceiver() {
@@ -142,6 +248,7 @@ class ReceiverActivity : Activity() {
             statusView.text = "Wi-Fi Direct is unavailable on this device."
             return
         }
+        if (ReceiverPlaybackController.active) return
         statusView.text = "Searching for nearby Wi-Fi Direct devices…"
         manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
@@ -155,11 +262,12 @@ class ReceiverActivity : Activity() {
     }
 
     private fun requestPeers() {
-        if (!p2pAvailable || !hasP2pPermission()) return
+        if (!p2pAvailable || !hasP2pPermission() || ReceiverPlaybackController.active) return
         manager.requestPeers(channel) { devices -> showPeers(devices) }
     }
 
     private fun showPeers(devices: WifiP2pDeviceList) {
+        if (ReceiverPlaybackController.active) return
         peersLayout.removeAllViews()
         if (devices.deviceList.isEmpty()) {
             statusView.text = "No nearby Wi-Fi Direct devices found. Keep the phone's repeater running and scan again."
@@ -182,6 +290,7 @@ class ReceiverActivity : Activity() {
             statusView.text = "Nearby Wi-Fi permission is required to connect."
             return
         }
+        if (ReceiverPlaybackController.active) return
         statusView.text = "Requesting Wi-Fi Direct connection to ${device.deviceName}…"
         val config = WifiP2pConfig().apply {
             deviceAddress = device.deviceAddress
@@ -204,12 +313,87 @@ class ReceiverActivity : Activity() {
     }
 
     private fun showConnection(info: WifiP2pInfo) {
-        if (!info.groupFormed) return
-        if (info.isGroupOwner) {
-            statusView.text = "Connected as Wi-Fi Direct group owner. The onn device should join the phone's group."
-        } else {
-            statusView.text = "Connected to phone over Wi-Fi Direct at ${info.groupOwnerAddress.hostAddress}. Receiver stream transport is not yet available."
+        if (!info.groupFormed) {
+            groupOwnerHost = null
+            stopStream("Not connected to the phone's Wi-Fi Direct group.")
+            return
         }
+        if (info.isGroupOwner) {
+            groupOwnerHost = null
+            stopStream("The TV became the Wi-Fi Direct group owner; restart the connection.")
+            return
+        }
+        val host = info.groupOwnerAddress?.hostAddress
+        if (host.isNullOrBlank()) {
+            statusView.text = "Connected, but the phone's group address is unavailable."
+            return
+        }
+        groupOwnerHost = host
+        if (ReceiverPlaybackController.active) {
+            startKeepAliveService()
+            if (surfaceReady) prepareVideo()
+        } else {
+            statusView.text = "Connected to phone at $host. Starting video…"
+            prepareVideo()
+        }
+    }
+
+    private fun prepareVideo() {
+        if (groupOwnerHost == null) return
+        if (!hasP2pPermission()) return
+        showVideo()
+        if (ReceiverPlaybackController.active) {
+            val surface = videoView.holder.surface
+            if (surfaceReady && surface != null && surface.isValid) {
+                ReceiverPlaybackController.attachSurface(surface)
+            }
+            startKeepAliveService()
+        } else if (surfaceReady) {
+            maybeStartStream()
+        }
+    }
+
+    private fun maybeStartStream() {
+        val host = groupOwnerHost ?: return
+        if (!surfaceReady || ReceiverPlaybackController.active) return
+        val surface = videoView.holder.surface
+        if (surface == null || !surface.isValid) return
+        ReceiverPlaybackController.start(host, surface)
+        if (ReceiverPlaybackController.active) {
+            startKeepAliveService()
+        }
+    }
+
+    private fun stopStream(message: String) {
+        ReceiverPlaybackController.stop(message)
+        stopService(Intent(this, ReceiverKeepAliveService::class.java))
+        showControls()
+        statusView.text = message
+    }
+
+    private fun showVideo() {
+        scanButton.visibility = View.GONE
+        peersLayout.visibility = View.GONE
+        streamButton.visibility = View.GONE
+        stopButton.visibility = View.VISIBLE
+        videoView.visibility = View.VISIBLE
+    }
+
+    private fun showControls() {
+        scanButton.visibility = View.VISIBLE
+        peersLayout.visibility = View.VISIBLE
+        videoView.visibility = View.GONE
+        stopButton.visibility = View.GONE
+        streamButton.visibility =
+            if (groupOwnerHost == null) View.GONE else View.VISIBLE
+    }
+
+    private fun startKeepAliveService() {
+        if (!ReceiverPlaybackController.active) return
+        startForegroundService(
+            Intent(this, ReceiverKeepAliveService::class.java)
+                .setAction(ReceiverKeepAliveService.ACTION_START),
+        )
     }
 
     private fun hasP2pPermission(): Boolean =

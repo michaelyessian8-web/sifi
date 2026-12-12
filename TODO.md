@@ -20,7 +20,8 @@ behavior still needs validation on the exact phone and onn model.
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test phone Wi-Fi STA plus Wi-Fi Direct concurrency on the target phone;
   do not claim upstream internet remains available unless verified.
-- [ ] Verify the TV gets no internet route, and document DRM-protected content
-  and playback-audio capture limitations.
+- [ ] Verify the TV keeps its own Ethernet/Wi-Fi internet connection while the
+  Wi-Fi Direct cast is active. The receiver must not alter or block the TV's
+  default route. Document DRM-protected content and playback-audio limitations.
 - [ ] Validate real-device audio routing (HDMI/TV speakers), underrun behavior,
   A/V synchronization, and background playback on the target hardware.

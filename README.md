@@ -136,10 +136,14 @@ run `adb connect` for you.
 - **Wi-Fi Direct hardware is required.** The onn model must expose Android Wi-Fi
   Direct APIs. The phone must support keeping its upstream Wi-Fi connection while
   hosting a group; some phones cannot do both.
-- **The TV gets no internet route.** Wi-Fi Direct group membership is not
-  transparent tethering and is not presented to the TV as Ethernet. The TV can
-  use the phone's HTTP/SOCKS5 proxy only if an app or the TV supports proxy
-  configuration, and only for TCP traffic.
+- **Internet is not blocked on the TV.** The receiver only opens a TCP socket to
+  the phone's Wi-Fi Direct group-owner address; it does not change the TV's
+  default route or disable its Ethernet/Wi-Fi connection. If the TV already has
+  internet through its own network, it can keep using it while casting. The
+  phone's Wi-Fi Direct group is not transparent tethering or a virtual Ethernet
+  adapter, so it does not automatically provide a new internet route. The phone's
+  HTTP/SOCKS5 proxy is optional and only works for apps that support proxy
+  configuration.
 - **Playback audio capture is restricted.** Android only permits capture from
   apps that allow it. DRM-protected audio/video, some streaming apps, and some
   system sounds are intentionally blocked or may appear silent/black.

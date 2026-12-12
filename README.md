@@ -91,7 +91,10 @@ published release would need your own signing key. The phone build copies the
 matching receiver APK into its assets so the Bluetooth share button always
 offers the same receiver version.
 
-To build locally on a machine with Android SDK 35 and Java 17:
+You do not need an Android SDK, Gradle, or a local build to install the app.
+The installer script downloads the receiver APK from the latest successful
+Actions run (or the latest release) automatically. A local build is only needed
+by someone changing the source:
 
 ```bash
 ./gradlew :receiver:assembleDebug
@@ -100,9 +103,10 @@ To build locally on a machine with Android SDK 35 and Java 17:
 
 ## Sideload the TV receiver
 
-`scripts/install-tv.sh` builds the receiver (when Gradle is available), connects
-over USB or Wi-Fi, installs the APK, grants the runtime Wi-Fi permissions when
-possible, and launches the receiver.
+`scripts/install-tv.sh` downloads the receiver APK from the latest successful
+**Build APKs** run, connects over USB or Wi-Fi, installs it, grants the runtime
+Wi-Fi permissions when possible, and launches the receiver. It does not run
+Gradle unless you explicitly pass `--build`.
 
 ### Wired USB
 
@@ -153,15 +157,16 @@ installer. The Bluetooth path is best-effort and depends on the onn firmware.
 
 ### Install a downloaded Actions artifact
 
-If you do not have an Android SDK locally, download the APK from the Actions
-run and install it directly:
+`scripts/install-tv.sh` already downloads the latest APK for you. To install a
+specific downloaded copy instead:
 
 ```bash
 scripts/install-tv.sh \
   --apk ~/Downloads/sifi-receiver-debug.apk \
-  --no-build \
   --wireless 192.168.1.42
 ```
+
+Set `SIFI_REPO=owner/repo` if you are installing from a fork.
 
 `scripts/adb-wireless.sh` can also switch a USB-connected TV to `tcpip` mode and
 run `adb connect` for you.

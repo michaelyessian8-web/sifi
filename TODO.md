@@ -15,7 +15,8 @@ behavior still needs validation on the exact phone and onn model.
   destroyed, or the task is removed, until the user explicitly stops it.
 - [x] Add a GitHub Actions workflow that builds both debug APKs and uploads them
   as downloadable artifacts; tag builds publish a GitHub release.
-- [x] Add wired and wireless adb sideload scripts for the TV receiver.
+- [x] Add wired and wireless adb sideload scripts for the TV receiver that
+  download the Actions APK by default and never require a local Gradle build.
 - [x] Start the phone repeater automatically on launch, advertise the
   `Sifi Repeater` Bonjour/Wi-Fi Direct service, and auto-connect the TV with
   peer-name and single-peer fallbacks.

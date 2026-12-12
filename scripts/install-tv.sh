@@ -4,18 +4,24 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ADB="${ADB:-adb}"
 PACKAGE="com.sifirepeater.receiver"
-APK="$ROOT_DIR/receiver/build/outputs/apk/debug/receiver-debug.apk"
+APK=""
 SERIAL="${ANDROID_SERIAL:-}"
 MODE="auto"
 WIRELESS=""
 PAIR_ADDRESS=""
 PAIR_CODE=""
-BUILD=1
+BUILD=0
 LAUNCH=1
+REPO="${SIFI_REPO:-michaelyessian8-web/sifi}"
+ARTIFACT_NAME="sifi-debug-apks"
 
 usage() {
     cat <<'EOF'
-Build and sideload the Sifi Receiver app on an Android TV.
+Sideload the Sifi Receiver app on an Android TV.
+
+By default this downloads the receiver APK from the latest successful
+"Build APKs" GitHub Actions run. It never runs Gradle or builds the APK
+locally unless you explicitly pass --build.
 
 Usage:
   scripts/install-tv.sh [options]
@@ -26,8 +32,9 @@ Options:
   --pair HOST:PORT        Pair Android 11+ wireless debugging first.
   --pair-code CODE        Six-digit wireless debugging pairing code.
   --serial SERIAL         Select an already-visible adb device.
-  --apk PATH              Install this APK instead of building the debug APK.
-  --no-build              Do not run Gradle before installing.
+  --apk PATH              Install this APK instead of downloading one.
+  --build                 Build locally with Gradle (developer-only).
+  --no-build              Accepted for compatibility; builds are already off.
   --no-launch             Do not launch the receiver after installation.
   -h, --help              Show this help.
 
@@ -38,8 +45,9 @@ Examples:
       --wireless 192.168.1.42:5555
   scripts/install-tv.sh --apk ~/Downloads/sifi-receiver-debug.apk --wireless 192.168.1.42
 
-If you do not have an Android SDK locally, download the APK from the
-"Build APKs" GitHub Actions run, then pass it with --apk and --no-build.
+Downloading requires the GitHub CLI (`gh`) or curl access to a release.
+You can also download sifi-receiver-debug.apk from the Actions artifact and
+pass it with --apk.
 EOF
 }
 
@@ -50,6 +58,45 @@ normalize_host_port() {
     else
         printf '%s:5555' "$value"
     fi
+}
+
+download_receiver_apk() {
+    local out_dir="${TMPDIR:-/tmp}/sifi-receiver-apk"
+    mkdir -p "$out_dir"
+
+    if command -v gh >/dev/null 2>&1; then
+        local run_id
+        run_id="$(gh run list --repo "$REPO" --workflow build-apks.yml \
+            --status success --limit 1 --json databaseId \
+            --jq '.[0].databaseId' 2>/dev/null || true)"
+        if [[ -n "$run_id" && "$run_id" != "null" ]]; then
+            echo "Downloading receiver APK from Actions run $run_id…" >&2
+            rm -f "$out_dir/sifi-receiver-debug.apk"
+            if gh run download "$run_id" --repo "$REPO" \
+                --name "$ARTIFACT_NAME" --dir "$out_dir" >/dev/null 2>&1; then
+                local downloaded
+                downloaded="$(find "$out_dir" -type f -name 'sifi-receiver-debug.apk' \
+                    -print -quit)"
+                if [[ -n "$downloaded" ]]; then
+                    printf '%s\n' "$downloaded"
+                    return 0
+                fi
+            fi
+        fi
+    fi
+
+    local release_url="https://github.com/$REPO/releases/latest/download/sifi-receiver-debug.apk"
+    if command -v curl >/dev/null 2>&1; then
+        echo "Downloading receiver APK from the latest GitHub release…" >&2
+        local release_apk="$out_dir/sifi-receiver-debug.apk"
+        if curl -fL --retry 2 --connect-timeout 15 \
+            -o "$release_apk" "$release_url" >/dev/null 2>&1; then
+            printf '%s\n' "$release_apk"
+            return 0
+        fi
+    fi
+
+    return 1
 }
 
 require_device() {
@@ -98,6 +145,9 @@ while [[ $# -gt 0 ]]; do
             [[ $# -ge 2 ]] || { echo "Missing path after --apk" >&2; exit 2; }
             APK="$2"
             shift
+            ;;
+        --build)
+            BUILD=1
             ;;
         --no-build)
             BUILD=0
@@ -172,15 +222,22 @@ else
 fi
 
 if [[ $BUILD -eq 1 ]]; then
+    APK="$ROOT_DIR/receiver/build/outputs/apk/debug/receiver-debug.apk"
     if [[ -x "$ROOT_DIR/gradlew" ]]; then
-        echo "Building receiver debug APK…"
+        echo "Building receiver debug APK locally (explicit --build)…"
         (cd "$ROOT_DIR" && ./gradlew :receiver:assembleDebug)
     elif command -v gradle >/dev/null 2>&1; then
-        echo "Building receiver debug APK…"
+        echo "Building receiver debug APK locally (explicit --build)…"
         (cd "$ROOT_DIR" && gradle :receiver:assembleDebug)
     else
         echo "No Gradle wrapper or gradle command found." >&2
-        echo "Download the APK from the GitHub Actions build and use --apk PATH." >&2
+        echo "Omit --build to download the Actions APK instead." >&2
+        exit 1
+    fi
+elif [[ -z "$APK" ]]; then
+    if ! APK="$(download_receiver_apk)"; then
+        echo "Could not download the receiver APK." >&2
+        echo "Download sifi-receiver-debug.apk from the Actions artifact and pass it with --apk PATH." >&2
         exit 1
     fi
 fi

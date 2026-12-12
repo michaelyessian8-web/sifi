@@ -233,7 +233,7 @@ if [[ $SHARE -eq 1 ]]; then
     if command -v termux-share >/dev/null 2>&1; then
         echo
         echo "Opening the share sheet for the TV APK; choose Bluetooth."
-        termux-share -a android.intent.action.SEND \
+        termux-share -a send \
             -c application/vnd.android.package-archive \
             -t "Send Sifi Receiver to the TV" \
             "$APK_DIR/$TV_APK_NAME"

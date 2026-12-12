@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pGroup
 import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.p2p.nsd.WifiP2pDnsSdServiceInfo
@@ -21,6 +22,7 @@ class WifiDirectController(
     private val onClients: (List<String>) -> Unit,
     private val onEndpoint: (String?) -> Unit,
     private val onPeers: (List<String>) -> Unit = {},
+    private val onApDetails: (String?, String?) -> Unit = { _, _ -> },
 ) {
     private val manager =
         context.getSystemService(Context.WIFI_P2P_SERVICE) as WifiP2pManager
@@ -68,7 +70,7 @@ class WifiDirectController(
             return
         }
         onStatus("Creating Wi-Fi Direct group…")
-        manager.createGroup(channel, object : WifiP2pManager.ActionListener {
+        val listener = object : WifiP2pManager.ActionListener {
             override fun onSuccess() {
                 onStatus("Group created; waiting for Wi-Fi Direct to become ready…")
                 refreshGroup()
@@ -77,7 +79,18 @@ class WifiDirectController(
             override fun onFailure(reason: Int) {
                 onStatus("Could not create group (${failureDescription(reason)}).")
             }
-        })
+        }
+        if (Build.VERSION.SDK_INT >= 29) {
+            // Wi-Fi Direct requires the SSID to start with "DIRECT-xy". The
+            // public networkName API is the closest a normal app can get to a
+            // stable "Sifi" access-point name.
+            val config = WifiP2pConfig.Builder()
+                .setNetworkName(NETWORK_NAME)
+                .build()
+            manager.createGroup(channel, config, listener)
+        } else {
+            manager.createGroup(channel, listener)
+        }
     }
 
     /** Resumes an existing group or creates one when the service starts. */
@@ -104,6 +117,7 @@ class WifiDirectController(
                 onClients(emptyList())
                 onPeers(emptyList())
                 onEndpoint(null)
+                onApDetails(null, null)
                 onStatus("Repeater stopped")
             }
 
@@ -186,6 +200,7 @@ class WifiDirectController(
                 stopProxy()
                 onClients(emptyList())
                 onEndpoint(null)
+                onApDetails(null, null)
                 onStatus("Ready to create a Wi-Fi Direct group")
                 return@requestGroupInfo
             }
@@ -212,9 +227,11 @@ class WifiDirectController(
         if (!group.isGroupOwner) {
             stopProxy()
             onEndpoint(null)
+            onApDetails(null, null)
             onStatus("Connected as a Wi-Fi Direct client; proxy hosting requires group-owner mode.")
             return
         }
+        onApDetails(group.networkName, group.passphrase)
 
         val address = findGroupOwnerAddress()
         if (address == null) {
@@ -223,9 +240,17 @@ class WifiDirectController(
         }
         if (proxyServer?.bindAddress != address) {
             stopProxy()
-            val server = ProxyServer(address) { error ->
-                onStatus("Proxy server error: ${error.message ?: "unknown error"}")
-            }
+            val server = ProxyServer(
+                bindAddress = address,
+                onError = { error ->
+                    onStatus("Proxy server error: ${error.message ?: "unknown error"}")
+                },
+                apkSource = {
+                    runCatching {
+                        context.assets.open(ReceiverApkProvider.APK_NAME).use { it.readBytes() }
+                    }.getOrNull()
+                },
+            )
             proxyServer = server
             try {
                 server.start()
@@ -277,5 +302,8 @@ class WifiDirectController(
     companion object {
         const val DEVICE_NAME = "Sifi Repeater"
         const val SERVICE_TYPE = "_sifi._tcp"
+
+        /** Public Wi-Fi Direct group names must start with "DIRECT-xy". */
+        const val NETWORK_NAME = "DIRECT-Sifi"
     }
 }

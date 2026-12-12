@@ -71,6 +71,10 @@ class MainActivity : Activity() {
                 intent.getStringArrayListExtra(RepeaterServiceContract.EXTRA_CLIENTS).orEmpty()
             RepeaterRuntimeState.peers =
                 intent.getStringArrayListExtra(RepeaterServiceContract.EXTRA_PEERS).orEmpty()
+            RepeaterRuntimeState.apSsid =
+                intent.getStringExtra(RepeaterServiceContract.EXTRA_AP_SSID)
+            RepeaterRuntimeState.apPassword =
+                intent.getStringExtra(RepeaterServiceContract.EXTRA_AP_PASSWORD)
             applyRepeaterState()
         }
     }
@@ -222,14 +226,17 @@ class MainActivity : Activity() {
         startCastButton = Button(this).apply { text = "Start screen cast" }
         stopCastButton = Button(this).apply { text = "Stop screen cast" }
         shareApkButton = Button(this).apply {
-            text = "Send receiver APK to TV via Bluetooth"
+            text = "Share receiver APK (Bluetooth or files)"
         }
         shareApkView = TextView(this).apply {
-            text = "Pair the TV with this phone first. The button opens Android's share " +
-                "sheet; choose Bluetooth and the TV. Accept the file on the TV, then open " +
-                "Downloads and install it. Android TV may require enabling \"Install " +
-                "unknown apps\" for the file manager. Bluetooth cannot install the APK " +
-                "by itself."
+            text = "Connect the TV to the Wi-Fi Direct network above and open " +
+                "http://<phone-ip>:8080/sifi-receiver.apk in a browser or Downloader " +
+                "app, or use the public link below from any internet connection:\n" +
+                "${ReceiverApkProvider.PUBLIC_PAGE_URL}\n" +
+                "The Downloader app can enter that URL directly; numeric Downloader " +
+                "codes are registered by its publisher, so use the URL. You can also " +
+                "copy the APK over USB. Android TV may require enabling \"Install " +
+                "unknown apps\" for the browser, file manager, or Downloads app."
             textSize = 14f
             setPadding(0, 8, 0, 16)
         }
@@ -268,9 +275,14 @@ class MainActivity : Activity() {
             textSize = 14f
         }
         val note = TextView(this).apply {
-            text = "Configure each client app to use one of these proxies. " +
-                "HTTP and SOCKS5 support TCP; this is not transparent tethering."
+            text = "The proxies work without the TV app. Join the Wi-Fi Direct network " +
+                "shown above from the TV's Wi-Fi settings, then set its HTTP proxy to " +
+                "http://<phone-ip>:8080 or its SOCKS5 proxy to <phone-ip>:1080. " +
+                "Wi-Fi Direct network names must start with \"DIRECT-\", so the network " +
+                "appears as DIRECT-Sifi. HTTP and SOCKS5 support TCP; this is not " +
+                "transparent tethering."
             textSize = 14f
+            setPadding(0, 8, 0, 16)
         }
         val placementNote = TextView(this).apply {
             text = "For placement, compare spots that keep a strong router signal while " +
@@ -326,6 +338,8 @@ class MainActivity : Activity() {
         )
         RepeaterRuntimeState.running = false
         RepeaterRuntimeState.endpoint = null
+        RepeaterRuntimeState.apSsid = null
+        RepeaterRuntimeState.apPassword = null
         RepeaterRuntimeState.clients = emptyList()
         RepeaterRuntimeState.peers = emptyList()
         RepeaterRuntimeState.status = "Repeater stopped."
@@ -353,9 +367,29 @@ class MainActivity : Activity() {
                 separator = "\n",
             )
         }
-        endpointView.text = RepeaterRuntimeState.endpoint?.let {
-            "Proxy endpoints\nHTTP CONNECT: http://$it:8080\nSOCKS5 TCP: $it:1080"
-        } ?: "Proxy endpoints unavailable"
+        endpointView.text = buildString {
+            val ssid = RepeaterRuntimeState.apSsid
+            if (!ssid.isNullOrBlank()) {
+                append("Wi-Fi Direct network: ").append(ssid)
+                val password = RepeaterRuntimeState.apPassword
+                if (!password.isNullOrBlank()) {
+                    append("\nPassword: ").append(password)
+                }
+                append('\n')
+            }
+            val endpoint = RepeaterRuntimeState.endpoint
+            if (endpoint != null) {
+                append("Proxy endpoints\nHTTP CONNECT: http://$endpoint:8080")
+                append("\nSOCKS5 TCP: $endpoint:1080")
+                append("\nReceiver APK over Wi-Fi: http://$endpoint:8080/sifi-receiver.apk")
+            } else {
+                append("Proxy endpoints unavailable")
+            }
+            append("\nTV install page (Downloader app URL): ")
+            append(ReceiverApkProvider.PUBLIC_PAGE_URL)
+            append("\nDirect APK: ")
+            append(ReceiverApkProvider.PUBLIC_APK_URL)
+        }
         peersView.text = if (RepeaterRuntimeState.peers.isEmpty()) {
             "No nearby Wi-Fi Direct devices found."
         } else {

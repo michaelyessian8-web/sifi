@@ -165,9 +165,14 @@ Install the phone app:
 Install the TV app:
   1. Pair the TV with this phone in Bluetooth settings.
   2. Share sifi-receiver-debug.apk from Downloads with Bluetooth and choose
-     the TV. (The Sifi phone app's "Send receiver APK" button also works.)
+     the TV. (The Sifi phone app's "Share receiver APK" button also works.)
   3. Accept the file on the TV, open Downloads there, tap the APK, and allow
      "Install unknown apps" for the TV file manager.
+
+No cable, Bluetooth, or adb? Open the Downloader app on the TV and enter:
+  https://michaelyessian8-web.github.io/sifi/
+Or use the direct link:
+  https://github.com/michaelyessian8-web/sifi/releases/latest/download/sifi-receiver-debug.apk
 
 If the files are not visible in Downloads, run 'termux-setup-storage' once
 and retry.

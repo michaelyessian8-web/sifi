@@ -46,6 +46,14 @@ class ReceiverApkProvider : ContentProvider() {
         const val APK_NAME = "sifi-receiver-debug.apk"
         const val APK_MIME_TYPE = "application/vnd.android.package-archive"
 
+        /** Public install page served by GitHub Pages. */
+        const val PUBLIC_PAGE_URL = "https://michaelyessian8-web.github.io/sifi/"
+
+        /** Stable direct link to the newest CI-built receiver APK. */
+        const val PUBLIC_APK_URL =
+            "https://github.com/michaelyessian8-web/sifi/releases/latest/download/" +
+                APK_NAME
+
         fun uriFor(context: Context): Uri =
             Uri.parse("content://${context.packageName}.apk/$APK_NAME")
     }

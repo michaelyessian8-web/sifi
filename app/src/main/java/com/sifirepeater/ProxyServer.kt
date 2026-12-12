@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
 class ProxyServer(
     val bindAddress: Inet4Address,
     private val onError: (Exception) -> Unit,
+    private val apkSource: (() -> ByteArray?)? = null,
 ) : Closeable {
     private val workers: ExecutorService = Executors.newCachedThreadPool()
     private val listeners = mutableListOf<ServerSocket>()
@@ -101,6 +102,24 @@ class ProxyServer(
             return
         }
 
+        val localUri = runCatching { URI(requestLine[1]) }.getOrNull()
+        val localHostHeader = lines.drop(1)
+            .firstOrNull { it.startsWith("Host:", ignoreCase = true) }
+            ?.substringAfter(':')
+            ?.trim()
+        val localHost = localUri?.host ?: localHostHeader?.substringBefore(':')
+        val targetPath = localUri?.path ?: requestLine[1].substringBefore('?')
+        val isLocalHost = localHost == bindAddress.hostAddress ||
+            localHost.equals("localhost", ignoreCase = true) ||
+            localHost == "127.0.0.1"
+        if (requestLine[0].equals("GET", ignoreCase = true) &&
+            isLocalHost &&
+            (targetPath == "/" || targetPath == "/sifi-receiver.apk")
+        ) {
+            handleLocalHttp(client, targetPath)
+            return
+        }
+
         if (requestLine[0].equals("CONNECT", ignoreCase = true)) {
             val (host, port) = parseAuthority(requestLine[1], DEFAULT_HTTPS_PORT)
             val upstream = connect(host, port)
@@ -160,6 +179,53 @@ class ProxyServer(
             remote.soTimeout = CLIENT_TIMEOUT_MS
             remote.getInputStream().copyTo(counted(client.getOutputStream(), proxyStats::recordToClient))
         }
+    }
+
+    private fun handleLocalHttp(client: Socket, path: String) {
+        val output = client.getOutputStream()
+        if (path == "/sifi-receiver.apk") {
+            val bytes = apkSource?.invoke()
+            if (bytes == null) {
+                writeHttpError(output, 404, "Receiver APK Not Found")
+                return
+            }
+            val header = buildString {
+                append("HTTP/1.1 200 OK\r\n")
+                append("Content-Type: application/vnd.android.package-archive\r\n")
+                append("Content-Length: ${bytes.size}\r\n")
+                append("Content-Disposition: attachment; filename=\"sifi-receiver-debug.apk\"\r\n")
+                append("Connection: close\r\n\r\n")
+            }
+            output.write(header.toByteArray(Charsets.ISO_8859_1))
+            output.write(bytes)
+            output.flush()
+            return
+        }
+
+        val html = """
+            <!doctype html>
+            <html><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width,initial-scale=1">
+            <title>Sifi</title></head>
+            <body style="font-family:sans-serif;max-width:42rem;margin:2rem auto;padding:0 1rem">
+            <h1>Sifi Repeater</h1>
+            <p>Download the TV app, then install it from the TV's Downloads or file manager.</p>
+            <p><a href="/sifi-receiver.apk" style="font-size:1.3rem">Download sifi-receiver-debug.apk</a></p>
+            <p>The Sifi phone app shows the Wi-Fi Direct network name and password. Once the
+            TV is connected, set the HTTP proxy to <code>http://${bindAddress.hostAddress}:8080</code>
+            or the SOCKS5 proxy to <code>${bindAddress.hostAddress}:1080</code>.</p>
+            <p>A TV without the Sifi Receiver app can still use those proxies.</p>
+            </body></html>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val header = buildString {
+            append("HTTP/1.1 200 OK\r\n")
+            append("Content-Type: text/html; charset=utf-8\r\n")
+            append("Content-Length: ${html.size}\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        output.write(header.toByteArray(Charsets.ISO_8859_1))
+        output.write(html)
+        output.flush()
     }
 
     private fun handleSocksClient(client: Socket) {

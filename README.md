@@ -47,19 +47,33 @@ the specific VPN and device.
 ## Screen cast flow
 
 1. Open Sifi Repeater on the phone; it starts the group automatically and
-   advertises `Sifi Repeater`.
+   advertises `Sifi Repeater`. The group Wi-Fi name is `DIRECT-Sifi`.
 2. Install and open Sifi Receiver on the TV. It scans automatically and connects
    to the phone's `Sifi Repeater` service (tap **Find Sifi phone** to retry).
 3. On the phone, tap **Start screen cast** and approve capture.
 4. The TV connects, receives the video codec configuration, and starts playback.
 
-After the group is up, the receiver shows the phone's optional proxy addresses.
-To use them, open the TV's network manager advanced settings for the direct
-connection and enter the HTTP proxy as `http://<phone-ip>:8080` or the SOCKS5
-proxy as `<phone-ip>:1080`. The receiver's **Open TV network settings** button
-opens the TV's network settings when the launcher supports it. Android does not
-expose a public API for an app to set a per-connection proxy, so this last step
-is manual. Setting the proxy does not remove the TV's own internet route.
+The phone displays the group name, its password, and the proxy addresses once
+the group is up. A TV or computer does **not** need the Sifi Receiver app to use
+the proxies:
+
+1. In the TV's Wi-Fi settings, join `DIRECT-Sifi` with the password shown on the
+   phone. Android TV Wi-Fi menus may hide `DIRECT-` networks; use "Add network"
+   and type the name and password.
+2. Set the HTTP proxy to `http://<phone-ip>:8080` or the SOCKS5 proxy to
+   `<phone-ip>:1080` for that connection.
+3. Leave the TV's normal network route alone if it has its own internet; setting
+   a proxy does not remove the TV's internet connection.
+
+Android does not expose a public API for an app to set a per-connection proxy, so
+the TV-side proxy entry is manual. Wi-Fi Direct requires a group name starting
+with `DIRECT-xy`, so the access point appears as `DIRECT-Sifi`; a plain `Sifi`
+SSID would require privileged hotspot APIs that normal apps do not have.
+
+The phone also serves the receiver APK at
+`http://<phone-ip>:8080/sifi-receiver.apk` and a small install page at
+`http://<phone-ip>:8080/`. A TV browser or Downloader app can fetch the APK over
+the group without Bluetooth or adb.
 
 The transport is a length-prefixed TCP protocol on port `9191` using magic
 `0x53494643`, version `1`. Video is H.264 with codec config (SPS/PPS) sent before
@@ -123,6 +137,24 @@ share `sifi-receiver-debug.apk` from Downloads with Bluetooth for the TV. Use
 `--run` or `--dir` to pick a specific build or folder. If Downloads is not
 visible, run `termux-setup-storage` once.
 
+### Web download (Downloader app, no cable or adb)
+
+Every push to `main` publishes the newest receiver APK to a fixed download
+page and to a rolling GitHub release, so the URL never changes:
+
+- Install page: <https://michaelyessian8-web.github.io/sifi/>
+- Direct receiver APK:
+  <https://github.com/michaelyessian8-web/sifi/releases/latest/download/sifi-receiver-debug.apk>
+
+On the TV, open the **Downloader** app and enter the install-page URL (or the
+direct APK URL). Downloader accepts a URL directly in its address bar. The
+familiar six-digit Downloader codes are registered by the Downloader publisher,
+so this project cannot mint its own numeric code; use the URL instead. Then
+allow **Install unknown apps** for Downloader if prompted.
+
+The page and release are rebuilt by the **Build APKs** workflow; the release tag
+`apk-latest` only has its assets replaced, so the direct link stays stable.
+
 ### Wired USB
 
 Enable **Developer options > USB debugging** on the TV, connect USB, accept the
@@ -150,25 +182,32 @@ The pairing port and the regular adb port are different. If you already enabled
 scripts/install-tv.sh --wireless 192.168.1.42
 ```
 
-### Bluetooth transfer (no cable or adb)
+### Bluetooth transfer (best effort)
 
-The phone app bundles the matching receiver APK, so it can send the installer
-without a network download. This is a file transfer, not a remote install:
-Android does not allow an APK to be installed automatically over Bluetooth.
+The phone app bundles the matching receiver APK and can send it through Android's
+share sheet. This is a file transfer, not a remote install: Android does not
+allow an APK to be installed automatically over Bluetooth.
 
 1. Pair the TV and phone in the TV's **Settings > Remotes & accessories >
    Bluetooth** screen (or the phone's Bluetooth settings).
-2. On the phone, tap **Send receiver APK to TV via Bluetooth**.
+2. On the phone, tap **Share receiver APK (Bluetooth or files)**.
 3. Choose **Bluetooth** in the Android share sheet, then the paired TV.
 4. Accept the incoming file on the TV.
 5. Open the TV's **Downloads** or file manager, select
    `sifi-receiver-debug.apk`, and confirm installation. If the TV blocks it,
    allow **Install unknown apps** for the Downloads/file-manager app.
-6. If the TV has no file manager or package installer, Bluetooth transfer
-   cannot finish the install; use USB or wireless adb instead.
 
-Some Android TV builds hide the received file or do not include a package
-installer. The Bluetooth path is best-effort and depends on the onn firmware.
+Many Android TV builds do not implement Bluetooth object transfer, so nothing
+arrives even when pairing works. In that case use one of these instead:
+
+- On the TV connected to `DIRECT-Sifi`, open
+  `http://<phone-ip>:8080/sifi-receiver.apk` in a browser or Downloader app
+  (the phone shows the exact address).
+- Copy the APK to a USB drive, plug it into the TV, and install it from the TV's
+  file manager.
+- Use USB or wireless adb with `scripts/install-tv.sh`.
+
+A plain HTTP install page is also available at `http://<phone-ip>:8080/`.
 
 ### Install a downloaded Actions artifact
 
@@ -199,11 +238,15 @@ run `adb connect` for you.
   adapter, so it does not automatically provide a new internet route. The phone's
   HTTP/SOCKS5 proxy is optional and only works for apps that support proxy
   configuration.
-- **Proxy assignment is manual.** Android does not let an ordinary app change
-  another connection's proxy. The receiver displays the address and can open the
-  TV's settings, but the proxy must be entered in the TV's network manager
-  advanced settings. Setting a global proxy in TV settings routes all TV traffic
-  through the phone; leave it unset if the phone's proxy is not reachable.
+- **Proxy setup does not require the TV app.** Join `DIRECT-Sifi` from the TV's
+  Wi-Fi settings and set the HTTP or SOCKS5 proxy manually. Android does not let
+  an ordinary app change another connection's proxy, and the receiver cannot
+  join the group for the user. Setting a global proxy in TV settings routes all
+  TV traffic through the phone; leave it unset if the phone's proxy is not
+  reachable.
+- **The access point name must start with `DIRECT-xy`.** Wi-Fi Direct enforces
+  that prefix, so the group is `DIRECT-Sifi`. A plain `Sifi` SSID would need a
+  privileged hotspot API or a system app; normal apps cannot create one.
 - **Auto-connect prefers the advertised service.** The TV connects automatically
   to the `Sifi Repeater` Bonjour service, then to a matching peer name, then to
   the only nearby peer. If several phones are nearby, choose the correct device

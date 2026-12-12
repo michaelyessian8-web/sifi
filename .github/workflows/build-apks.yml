@@ -3,6 +3,7 @@ name: Build APKs
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -56,6 +57,135 @@ jobs:
           path: artifacts/*.apk
           if-no-files-found: error
           retention-days: 30
+
+  # Keeps a stable, public download URL for the Android TV Downloader app and
+  # any browser:
+  #
+  #   https://github.com/<owner>/<repo>/releases/latest/download/sifi-receiver-debug.apk
+  #   https://<owner>.github.io/<repo>/
+  #
+  # The release tag is reused on every main build; only its APK assets change.
+  publish-downloads:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Download APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: sifi-debug-apks
+          path: artifacts
+
+      - name: Publish or refresh the rolling download release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view apk-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload apk-latest artifacts/*.apk \
+              --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit apk-latest \
+              --repo "$GITHUB_REPOSITORY" --latest \
+              --notes "Latest debug APKs built from ${GITHUB_SHA:0:7}."
+          else
+            gh release create apk-latest artifacts/*.apk \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Latest debug APKs" \
+              --notes "Latest debug APKs built from ${GITHUB_SHA:0:7}." \
+              --latest
+          fi
+
+      - name: Build download site
+        env:
+          REPOSITORY: ${{ github.repository }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          OWNER: ${{ github.repository_owner }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          mkdir -p site
+          cp artifacts/*.apk site/
+          cat > site/index.html <<'HTML'
+          <!doctype html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width,initial-scale=1">
+          <title>Sifi downloads</title>
+          <style>
+            body { font-family: system-ui, sans-serif; max-width: 46rem;
+                   margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+            h1 { margin-bottom: .25rem; }
+            .muted { color: #555; }
+            .button { display: inline-block; margin: .4rem .5rem .4rem 0;
+                      padding: .7rem 1.1rem; background: #1565c0; color: #fff;
+                      border-radius: .4rem; text-decoration: none; }
+            .button.secondary { background: #455a64; }
+            code { background: #eee; padding: .15rem .3rem; border-radius: .2rem; }
+            ol li { margin-bottom: .5rem; }
+          </style>
+          </head>
+          <body>
+          <h1>Sifi</h1>
+          <p class="muted">Download the Android TV receiver and the phone repeater.
+          These are CI-built debug APKs from the latest <code>main</code> build.</p>
+
+          <p>
+            <a class="button" href="sifi-receiver-debug.apk">Download TV receiver APK</a>
+            <a class="button secondary" href="sifi-repeater-debug.apk">Download phone APK</a>
+          </p>
+
+          <h2>Install on an Android TV with the Downloader app</h2>
+          <ol>
+            <li>Open <strong>Downloader</strong> on the TV.</li>
+            <li>Enter this page's URL:
+              <code>https://OWNER.github.io/REPO_NAME/</code></li>
+            <li>Select <strong>sifi-receiver-debug.apk</strong> and install it.</li>
+            <li>If the TV blocks the install, allow
+              <strong>Install unknown apps</strong> for Downloader.</li>
+          </ol>
+          <p>The Downloader app accepts a URL directly. Six-digit Downloader
+          codes are registered by the Downloader publisher, so use the URL above
+          instead of a numeric code.</p>
+
+          <h2>Direct APK link</h2>
+          <p><code>https://github.com/REPOSITORY/releases/latest/download/sifi-receiver-debug.apk</code></p>
+
+          <h2>Proxy without the TV app</h2>
+          <p>After joining the phone's Wi-Fi Direct network, set the TV connection's
+          HTTP proxy to <code>http://&lt;phone-ip&gt;:8080</code> or its SOCKS5 proxy
+          to <code>&lt;phone-ip&gt;:1080</code>. The phone shows the exact address.
+          The receiver app is not required for proxying.</p>
+
+          <p class="muted">Build <code>COMMIT</code>.
+          Source: <a href="https://github.com/REPOSITORY">REPOSITORY</a>.</p>
+          </body>
+          </html>
+          HTML
+          sed -i \
+            -e "s|REPO_NAME|${REPO_NAME}|g" \
+            -e "s|OWNER|${OWNER}|g" \
+            -e "s|REPOSITORY|${REPOSITORY}|g" \
+            -e "s|COMMIT|${COMMIT:0:7}|g" \
+            site/index.html
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

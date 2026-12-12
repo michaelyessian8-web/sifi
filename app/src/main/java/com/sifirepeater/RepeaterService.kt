@@ -23,6 +23,8 @@ object RepeaterServiceContract {
     const val EXTRA_ENDPOINT = "endpoint"
     const val EXTRA_CLIENTS = "clients"
     const val EXTRA_PEERS = "peers"
+    const val EXTRA_AP_SSID = "ap_ssid"
+    const val EXTRA_AP_PASSWORD = "ap_password"
 }
 
 /** In-process snapshot used to restore the UI after an activity recreation. */
@@ -37,6 +39,10 @@ object RepeaterRuntimeState {
     var clients: List<String> = emptyList()
     @Volatile
     var peers: List<String> = emptyList()
+    @Volatile
+    var apSsid: String? = null
+    @Volatile
+    var apPassword: String? = null
 }
 
 /**
@@ -87,6 +93,13 @@ class RepeaterService : Service() {
                     broadcastState()
                 }
             },
+            onApDetails = { ssid, password ->
+                mainHandler.post {
+                    RepeaterRuntimeState.apSsid = ssid
+                    RepeaterRuntimeState.apPassword = password
+                    broadcastState()
+                }
+            },
         )
         controller.register()
     }
@@ -120,6 +133,8 @@ class RepeaterService : Service() {
         releaseWakeLock()
         RepeaterRuntimeState.running = false
         RepeaterRuntimeState.endpoint = null
+        RepeaterRuntimeState.apSsid = null
+        RepeaterRuntimeState.apPassword = null
         RepeaterRuntimeState.clients = emptyList()
         super.onDestroy()
     }
@@ -139,6 +154,8 @@ class RepeaterService : Service() {
     private fun stopRepeater() {
         RepeaterRuntimeState.running = false
         RepeaterRuntimeState.endpoint = null
+        RepeaterRuntimeState.apSsid = null
+        RepeaterRuntimeState.apPassword = null
         RepeaterRuntimeState.clients = emptyList()
         RepeaterRuntimeState.peers = emptyList()
         updateStatus("Repeater stopped.")
@@ -163,6 +180,8 @@ class RepeaterService : Service() {
                 .putExtra(RepeaterServiceContract.EXTRA_STATUS, RepeaterRuntimeState.status)
                 .putExtra(RepeaterServiceContract.EXTRA_RUNNING, RepeaterRuntimeState.running)
                 .putExtra(RepeaterServiceContract.EXTRA_ENDPOINT, RepeaterRuntimeState.endpoint)
+                .putExtra(RepeaterServiceContract.EXTRA_AP_SSID, RepeaterRuntimeState.apSsid)
+                .putExtra(RepeaterServiceContract.EXTRA_AP_PASSWORD, RepeaterRuntimeState.apPassword)
                 .putStringArrayListExtra(
                     RepeaterServiceContract.EXTRA_CLIENTS,
                     ArrayList(RepeaterRuntimeState.clients),

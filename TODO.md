@@ -28,6 +28,9 @@ behavior still needs validation on the exact phone and onn model.
   **Open TV network settings** button for manual advanced proxy setup.
 - [x] Confirm the GitHub Actions build is green on the repository
   ([run 49008792330](https://github.com/michaelyessian8-web/sifi/actions/runs/49008792330)).
+- [x] Add a public GitHub Pages install page and a rolling `apk-latest` release
+  so an Android TV Downloader app can fetch the receiver APK by URL without
+  adb, Bluetooth, or a local build.
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test Bluetooth pairing/transfer and whether the onn firmware exposes a
   Downloads/file-manager package installer for the received APK.

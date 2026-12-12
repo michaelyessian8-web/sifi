@@ -16,9 +16,17 @@ behavior still needs validation on the exact phone and onn model.
 - [x] Add a GitHub Actions workflow that builds both debug APKs and uploads them
   as downloadable artifacts; tag builds publish a GitHub release.
 - [x] Add wired and wireless adb sideload scripts for the TV receiver.
+- [x] Start the phone repeater automatically on launch, advertise the
+  `Sifi Repeater` Wi-Fi Direct name, and auto-connect the TV to that broadcast.
+- [x] Show the phone's proxy addresses on the receiver and provide an
+  **Open TV network settings** button for manual advanced proxy setup.
 - [x] Confirm the GitHub Actions build is green on the repository
   ([run 49008792330](https://github.com/michaelyessian8-web/sifi/actions/runs/49008792330)).
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
+- [ ] Verify the TV finds the `Sifi Repeater` broadcast and connects without a
+  manual peer tap; verify the peer list fallback when auto-connect fails.
+- [ ] Verify the proxy can be entered for the direct connection in the TV's
+  network manager advanced settings, and that the TV's own internet still works.
 - [ ] Test phone Wi-Fi STA plus Wi-Fi Direct concurrency on the target phone;
   do not claim upstream internet remains available unless verified.
 - [ ] Verify the TV keeps its own Ethernet/Wi-Fi internet connection while the

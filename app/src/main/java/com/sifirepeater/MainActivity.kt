@@ -95,6 +95,21 @@ class MainActivity : Activity() {
         castStatusView.text = CastRuntimeState.status
         applyRepeaterState()
         updateCastButtons()
+        startRepeaterOnLaunch()
+    }
+
+    /**
+     * The repeater is the reason this app exists, so start it as soon as the
+     * activity opens. The Stop button still stops it; reopening the app starts
+     * it again. The user never has to remember the separate Start step.
+     */
+    private fun startRepeaterOnLaunch() {
+        if (RepeaterRuntimeState.running) return
+        if (hasRequiredPermissions()) {
+            startRepeater()
+        } else {
+            requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
+        }
     }
 
     override fun onResume() {

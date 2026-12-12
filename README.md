@@ -9,7 +9,8 @@ Sifi Repeater is an Android Wi-Fi Direct prototype with two apps:
 
 ## Phone features
 
-- Start or stop a Wi-Fi Direct group from the app.
+- Start the Wi-Fi Direct group automatically when the app opens (the Stop
+  button still stops it), and broadcast the device name `Sifi Repeater`.
 - Display connected Wi-Fi Direct peer devices.
 - Serve an HTTP proxy on port `8080` and a SOCKS5 TCP proxy on port `1080`.
 - Bind proxy listeners only to the Wi-Fi Direct group-owner interface.
@@ -32,7 +33,8 @@ the specific VPN and device.
 
 ## TV receiver features
 
-- Joins the phone's Wi-Fi Direct group.
+- Scans for the phone's `Sifi Repeater` Wi-Fi Direct broadcast and connects
+  automatically when it is found.
 - Connects automatically to the phone's cast port (`9191`) once the group is up.
 - Decodes H.264 into a full-screen `SurfaceView`.
 - Plays the phone's raw 16-bit PCM audio through `AudioTrack`.
@@ -42,11 +44,20 @@ the specific VPN and device.
 
 ## Screen cast flow
 
-1. Start the repeater on the phone and wait for the group address.
-2. Install and open Sifi Receiver on the TV.
-3. Tap **Find Sifi phone**, then choose the phone.
-4. On the phone, tap **Start screen cast** and approve capture.
-5. The TV connects, receives the video codec configuration, and starts playback.
+1. Open Sifi Repeater on the phone; it starts the group automatically and
+   advertises `Sifi Repeater`.
+2. Install and open Sifi Receiver on the TV. It scans automatically and connects
+   to the phone named `Sifi Repeater` (tap **Find Sifi phone** to retry).
+3. On the phone, tap **Start screen cast** and approve capture.
+4. The TV connects, receives the video codec configuration, and starts playback.
+
+After the group is up, the receiver shows the phone's optional proxy addresses.
+To use them, open the TV's network manager advanced settings for the direct
+connection and enter the HTTP proxy as `http://<phone-ip>:8080` or the SOCKS5
+proxy as `<phone-ip>:1080`. The receiver's **Open TV network settings** button
+opens the TV's network settings when the launcher supports it. Android does not
+expose a public API for an app to set a per-connection proxy, so this last step
+is manual. Setting the proxy does not remove the TV's own internet route.
 
 The transport is a length-prefixed TCP protocol on port `9191` using magic
 `0x53494643`, version `1`. Video is H.264 with codec config (SPS/PPS) sent before
@@ -144,6 +155,14 @@ run `adb connect` for you.
   adapter, so it does not automatically provide a new internet route. The phone's
   HTTP/SOCKS5 proxy is optional and only works for apps that support proxy
   configuration.
+- **Proxy assignment is manual.** Android does not let an ordinary app change
+  another connection's proxy. The receiver displays the address and can open the
+  TV's settings, but the proxy must be entered in the TV's network manager
+  advanced settings. Setting a global proxy in TV settings routes all TV traffic
+  through the phone; leave it unset if the phone's proxy is not reachable.
+- **Auto-connect matches the advertised name.** The TV connects automatically to
+  the first nearby device named `Sifi Repeater`. If another phone uses that name,
+  choose the correct device manually from the peer list.
 - **Playback audio capture is restricted.** Android only permits capture from
   apps that allow it. DRM-protected audio/video, some streaming apps, and some
   system sounds are intentionally blocked or may appear silent/black.

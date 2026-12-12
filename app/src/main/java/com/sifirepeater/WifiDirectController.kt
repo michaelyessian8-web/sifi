@@ -84,6 +84,17 @@ class WifiDirectController(
             onStatus("Nearby Wi-Fi permission is required.")
             return
         }
+        runCatching {
+            manager.setDeviceName(
+                channel,
+                DEVICE_NAME,
+                object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() = Unit
+
+                    override fun onFailure(reason: Int) = Unit
+                },
+            )
+        }
         manager.requestGroupInfo(channel) { group ->
             if (group == null) {
                 createGroup()
@@ -234,5 +245,9 @@ class WifiDirectController(
         WifiP2pManager.ERROR -> "system error"
         WifiP2pManager.P2P_UNSUPPORTED -> "Wi-Fi Direct is unsupported"
         else -> "reason $reason"
+    }
+
+    companion object {
+        const val DEVICE_NAME = "Sifi Repeater"
     }
 }

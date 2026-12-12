@@ -14,6 +14,7 @@ import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -33,11 +34,15 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     private lateinit var scanButton: Button
     private lateinit var streamButton: Button
     private lateinit var stopButton: Button
+    private lateinit var proxyView: TextView
+    private lateinit var networkButton: Button
     private lateinit var videoView: SurfaceView
     private var registered = false
     private var p2pAvailable = false
     private var surfaceReady = false
     private var groupOwnerHost: String? = null
+    private var lastAutoConnectAddress: String? = null
+    private var autoScanStarted = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -100,6 +105,9 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             statusView.text = "Wi-Fi Direct connection was lost. Reopen this app and scan again."
         }
         p2pAvailable = true
+        if (!hasP2pPermission()) {
+            requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
+        }
     }
 
     override fun onResume() {
@@ -114,6 +122,10 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             }
         } else if (p2pAvailable && hasP2pPermission()) {
             requestConnectionInfo()
+            if (groupOwnerHost == null && !autoScanStarted) {
+                autoScanStarted = true
+                discoverPhones()
+            }
         }
     }
 
@@ -149,6 +161,7 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == PERMISSION_REQUEST) {
             if (hasP2pPermission()) {
+                autoScanStarted = true
                 discoverPhones()
             } else {
                 statusView.text = "Nearby Wi-Fi permission is required to find the phone."
@@ -185,6 +198,16 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             visibility = View.GONE
             setOnClickListener { stopStream("Stream stopped by user.") }
         }
+        proxyView = TextView(this).apply {
+            text = "Connect to the phone to see its optional proxy address."
+            textSize = 14f
+            setPadding(24, 8, 24, 4)
+        }
+        networkButton = Button(this).apply {
+            text = "Open TV network settings"
+            visibility = View.GONE
+            setOnClickListener { openNetworkSettings() }
+        }
         peersLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 8, 24, 24)
@@ -205,6 +228,8 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             addView(streamButton)
             addView(stopButton)
             addView(peersLayout)
+            addView(proxyView)
+            addView(networkButton)
         }
         val controls = ScrollView(this).apply { addView(content) }
         val root = FrameLayout(this).apply {
@@ -273,6 +298,20 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             statusView.text = "No nearby Wi-Fi Direct devices found. Keep the phone's repeater running and scan again."
             return
         }
+        val sifiDevice = devices.deviceList.firstOrNull {
+            it.deviceName?.equals(AUTO_CONNECT_NAME, ignoreCase = true) == true
+        } ?: devices.deviceList.firstOrNull {
+            it.deviceName?.startsWith("Sifi", ignoreCase = true) == true
+        }
+        if (groupOwnerHost == null &&
+            sifiDevice != null &&
+            sifiDevice.deviceAddress != lastAutoConnectAddress
+        ) {
+            lastAutoConnectAddress = sifiDevice.deviceAddress
+            statusView.text = "Sifi phone found; connecting automatically…"
+            connectTo(sifiDevice)
+            return
+        }
         statusView.text = "Choose the Sifi phone from nearby devices."
         devices.deviceList.forEach { device -> addPeerButton(device) }
     }
@@ -315,20 +354,26 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     private fun showConnection(info: WifiP2pInfo) {
         if (!info.groupFormed) {
             groupOwnerHost = null
+            autoScanStarted = false
+            showProxyAddress(null)
             stopStream("Not connected to the phone's Wi-Fi Direct group.")
             return
         }
         if (info.isGroupOwner) {
             groupOwnerHost = null
+            autoScanStarted = false
+            showProxyAddress(null)
             stopStream("The TV became the Wi-Fi Direct group owner; restart the connection.")
             return
         }
         val host = info.groupOwnerAddress?.hostAddress
         if (host.isNullOrBlank()) {
+            showProxyAddress(null)
             statusView.text = "Connected, but the phone's group address is unavailable."
             return
         }
         groupOwnerHost = host
+        showProxyAddress(host)
         if (ReceiverPlaybackController.active) {
             startKeepAliveService()
             if (surfaceReady) prepareVideo()
@@ -364,6 +409,34 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
         }
     }
 
+    private fun showProxyAddress(host: String?) {
+        if (host == null) {
+            proxyView.text = "Connect to the phone to see its optional proxy address."
+            networkButton.visibility = View.GONE
+        } else {
+            proxyView.text = "Optional proxy for apps that support it:\n" +
+                "HTTP: http://$host:8080\n" +
+                "SOCKS5: $host:1080\n" +
+                "The TV keeps its own internet connection. To use the phone's proxy, " +
+                "set it for the direct connection in the TV's network advanced settings."
+            networkButton.visibility =
+                if (ReceiverPlaybackController.active) View.GONE else View.VISIBLE
+        }
+    }
+
+    private fun openNetworkSettings() {
+        val candidates = listOf(
+            Intent(Settings.ACTION_WIFI_SETTINGS),
+            Intent(Settings.ACTION_WIRELESS_SETTINGS),
+            Intent(Settings.ACTION_SETTINGS),
+        )
+        for (intent in candidates) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (runCatching { startActivity(intent) }.isSuccess) return
+        }
+        statusView.text = "Could not open the TV's network settings."
+    }
+
     private fun stopStream(message: String) {
         ReceiverPlaybackController.stop(message)
         stopService(Intent(this, ReceiverKeepAliveService::class.java))
@@ -375,6 +448,8 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
         scanButton.visibility = View.GONE
         peersLayout.visibility = View.GONE
         streamButton.visibility = View.GONE
+        proxyView.visibility = View.GONE
+        networkButton.visibility = View.GONE
         stopButton.visibility = View.VISIBLE
         videoView.visibility = View.VISIBLE
     }
@@ -382,9 +457,12 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     private fun showControls() {
         scanButton.visibility = View.VISIBLE
         peersLayout.visibility = View.VISIBLE
+        proxyView.visibility = View.VISIBLE
         videoView.visibility = View.GONE
         stopButton.visibility = View.GONE
         streamButton.visibility =
+            if (groupOwnerHost == null) View.GONE else View.VISIBLE
+        networkButton.visibility =
             if (groupOwnerHost == null) View.GONE else View.VISIBLE
     }
 
@@ -410,5 +488,6 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
 
     companion object {
         private const val PERMISSION_REQUEST = 70
+        private const val AUTO_CONNECT_NAME = "Sifi Repeater"
     }
 }

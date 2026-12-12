@@ -10,7 +10,7 @@ Sifi Repeater is an Android Wi-Fi Direct prototype with two apps:
 ## Phone features
 
 - Start the Wi-Fi Direct group automatically when the app opens (the Stop
-  button still stops it), and broadcast the device name `Sifi Repeater`.
+  button still stops it), and advertise the `Sifi Repeater` Wi-Fi Direct service.
 - Display connected Wi-Fi Direct peer devices.
 - Serve an HTTP proxy on port `8080` and a SOCKS5 TCP proxy on port `1080`.
 - Bind proxy listeners only to the Wi-Fi Direct group-owner interface.

@@ -270,11 +270,10 @@ cat <<'EOF'
 
 Sifi Receiver installed.
 On the TV:
-  1. Open Sifi Receiver.
-  2. Tap "Find Sifi phone".
-  3. Choose the phone's Wi-Fi Direct group.
+  1. Open Sifi Receiver. It scans automatically and connects to the Sifi phone.
+  2. Tap "Find Sifi phone" to retry, or pick the phone from the peer list.
 On the phone:
-  4. Start the repeater group, then tap "Start screen cast".
+  3. Start the repeater group if it is stopped, then tap "Start screen cast".
 
 Wireless debugging note: on Android 11+ enable Settings > Developer options >
 Wireless debugging, then use --pair/--pair-code and --wireless. The pairing port

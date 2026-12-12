@@ -31,6 +31,11 @@ behavior still needs validation on the exact phone and onn model.
 - [x] Add a public GitHub Pages install page and a rolling `apk-latest` release
   so an Android TV Downloader app can fetch the receiver APK by URL without
   adb, Bluetooth, or a local build.
+- [x] Force the Wi-Fi Direct group to 2.4 GHz with staged retries and a
+  local-hotspot fallback so the TV can join the access point by Wi-Fi; add a
+  **Restart access point** button.
+- [x] Add `scripts/prepare-apks.sh --watch` so Downloads are overwritten
+  automatically after each successful push build.
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test Bluetooth pairing/transfer and whether the onn firmware exposes a
   Downloads/file-manager package installer for the received APK.

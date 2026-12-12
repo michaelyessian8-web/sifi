@@ -30,6 +30,7 @@ class MainActivity : Activity() {
     private lateinit var castStatusView: TextView
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
+    private lateinit var restartApButton: Button
     private lateinit var findReceiverButton: Button
     private lateinit var placementButton: Button
     private lateinit var latencyButton: Button
@@ -95,6 +96,13 @@ class MainActivity : Activity() {
             if (CastRuntimeState.active) requestCastStop()
             stopRepeater()
         }
+        restartApButton.setOnClickListener {
+            if (hasRequiredPermissions()) {
+                restartAccessPoint()
+            } else {
+                requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
+            }
+        }
         findReceiverButton.setOnClickListener { discoverReceivers() }
         placementButton.setOnClickListener { startPlacementMeasurement() }
         latencyButton.setOnClickListener { runLatencyTest() }
@@ -158,7 +166,10 @@ class MainActivity : Activity() {
                 if (hasRequiredPermissions()) {
                     startRepeater()
                 } else {
-                    statusView.text = "Nearby Wi-Fi permission is required to create a group."
+                    statusView.text = "Nearby Wi-Fi permission is required to create the " +
+                        "access point. Grant \"Nearby devices\" (Android 13+) or " +
+                        "\"Location\" in Settings > Apps > Sifi Repeater > Permissions, " +
+                        "then tap Restart access point."
                 }
             }
             CAST_PERMISSION_REQUEST -> requestScreenCapture()
@@ -197,6 +208,7 @@ class MainActivity : Activity() {
         }
         startButton = Button(this).apply { text = "Start repeater" }
         stopButton = Button(this).apply { text = "Stop repeater" }
+        restartApButton = Button(this).apply { text = "Restart access point" }
         endpointView = TextView(this).apply {
             text = "Proxy endpoints unavailable"
             textSize = 16f
@@ -297,6 +309,7 @@ class MainActivity : Activity() {
             statusView,
             startButton,
             stopButton,
+            restartApButton,
             endpointView,
             clientsView,
             receiverTitle,
@@ -346,6 +359,14 @@ class MainActivity : Activity() {
         applyRepeaterState()
     }
 
+    private fun restartAccessPoint() {
+        startService(
+            Intent(this, RepeaterService::class.java)
+                .setAction(RepeaterServiceContract.ACTION_RESTART),
+        )
+        statusView.text = "Restarting access point…"
+    }
+
     private fun discoverReceivers() {
         if (!RepeaterRuntimeState.running) {
             peersView.text = "Start the repeater before searching for receivers."
@@ -370,7 +391,7 @@ class MainActivity : Activity() {
         endpointView.text = buildString {
             val ssid = RepeaterRuntimeState.apSsid
             if (!ssid.isNullOrBlank()) {
-                append("Wi-Fi Direct network: ").append(ssid)
+                append("Access point: ").append(ssid)
                 val password = RepeaterRuntimeState.apPassword
                 if (!password.isNullOrBlank()) {
                     append("\nPassword: ").append(password)
@@ -382,6 +403,9 @@ class MainActivity : Activity() {
                 append("Proxy endpoints\nHTTP CONNECT: http://$endpoint:8080")
                 append("\nSOCKS5 TCP: $endpoint:1080")
                 append("\nReceiver APK over Wi-Fi: http://$endpoint:8080/sifi-receiver.apk")
+            } else if (!ssid.isNullOrBlank()) {
+                append("Access point starting… join \"").append(ssid).append("\"")
+                append(" from the TV's Wi-Fi settings; proxy address appears here when live.")
             } else {
                 append("Proxy endpoints unavailable")
             }

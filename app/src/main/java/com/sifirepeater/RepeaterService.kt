@@ -16,6 +16,7 @@ import android.os.PowerManager
 object RepeaterServiceContract {
     const val ACTION_START = "com.sifirepeater.action.START_REPEATER"
     const val ACTION_STOP = "com.sifirepeater.action.STOP_REPEATER"
+    const val ACTION_RESTART = "com.sifirepeater.action.RESTART_AP"
     const val ACTION_DISCOVER = "com.sifirepeater.action.DISCOVER_RECEIVERS"
     const val ACTION_STATUS = "com.sifirepeater.action.REPEATER_STATUS"
     const val EXTRA_STATUS = "status"
@@ -110,6 +111,14 @@ class RepeaterService : Service() {
                 controller.stopGroup()
                 stopRepeater()
                 return START_NOT_STICKY
+            }
+            RepeaterServiceContract.ACTION_RESTART -> {
+                promoteToForeground()
+                if (!RepeaterRuntimeState.running) {
+                    startRepeater()
+                } else {
+                    controller.restartGroup()
+                }
             }
             RepeaterServiceContract.ACTION_DISCOVER -> {
                 if (!RepeaterRuntimeState.running) {

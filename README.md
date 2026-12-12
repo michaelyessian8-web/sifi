@@ -47,7 +47,11 @@ the specific VPN and device.
 ## Screen cast flow
 
 1. Open Sifi Repeater on the phone; it starts the group automatically and
-   advertises `Sifi Repeater`. The group Wi-Fi name is `DIRECT-Sifi`.
+   advertises `Sifi Repeater`. The group Wi-Fi name is `DIRECT-Sifi`
+   (password `sifi-tv-2026`) on 2.4 GHz. If Wi-Fi Direct cannot create a
+   group on that phone, the app falls back to a local hotspot the TV can
+   join like any Wi-Fi network; the app always shows the exact access-point
+   name and password. Tap **Restart access point** if the TV does not see it.
 2. Install and open Sifi Receiver on the TV. It scans automatically and connects
    to the phone's `Sifi Repeater` service (tap **Find Sifi phone** to retry).
 3. On the phone, tap **Start screen cast** and approve capture.
@@ -134,7 +138,10 @@ scripts/prepare-apks.sh
 It only downloads and extracts files; it never runs Gradle or opens an
 installer. Install `sifi-repeater-debug.apk` from Downloads on the phone, and
 share `sifi-receiver-debug.apk` from Downloads with Bluetooth for the TV. Use
-`--run` or `--dir` to pick a specific build or folder. If Downloads is not
+`--run` or `--dir` to pick a specific build or folder. Run
+`scripts/prepare-apks.sh --watch` to keep Downloads updated automatically:
+after each push, once CI finishes successfully, the newest APKs overwrite the
+copies in Downloads. If Downloads is not
 visible, run `termux-setup-storage` once.
 
 ### Web download (Downloader app, no cable or adb)
@@ -245,8 +252,10 @@ run `adb connect` for you.
   TV traffic through the phone; leave it unset if the phone's proxy is not
   reachable.
 - **The access point name must start with `DIRECT-xy`.** Wi-Fi Direct enforces
-  that prefix, so the group is `DIRECT-Sifi`. A plain `Sifi` SSID would need a
-  privileged hotspot API or a system app; normal apps cannot create one.
+  that prefix, so the group is `DIRECT-Sifi`. A plain `Sifi` SSID is attempted
+  through the local-hotspot configuration API and is honored only on some
+  Android versions; when it is not honored, the app falls back to the
+  framework-generated hotspot name shown in the app.
 - **Auto-connect prefers the advertised service.** The TV connects automatically
   to the `Sifi Repeater` Bonjour service, then to a matching peer name, then to
   the only nearby peer. If several phones are nearby, choose the correct device

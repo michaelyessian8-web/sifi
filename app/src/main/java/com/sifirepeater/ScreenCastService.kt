@@ -435,12 +435,21 @@ class ScreenCastService : Service() {
     }
 
     private fun findP2pAddress(): Inet4Address? {
+        // Prefer the Wi-Fi Direct (p2p*) interface, then a SoftAP (ap*/softap*)
+        // interface used by the local-hotspot fallback, then wlan*.
+        val prefixes = listOf("p2p", "ap", "softap", "wlan")
         return try {
-            NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-                .filter { it.name.startsWith("p2p", ignoreCase = true) && it.isUp }
-                .flatMap { it.inetAddresses.toList() }
-                .filterIsInstance<Inet4Address>()
-                .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+            val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+                .filter { it.isUp }
+            for (prefix in prefixes) {
+                interfaces
+                    .filter { it.name.startsWith(prefix, ignoreCase = true) }
+                    .flatMap { it.inetAddresses.toList() }
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                    ?.let { return it }
+            }
+            null
         } catch (_: SocketException) {
             null
         }

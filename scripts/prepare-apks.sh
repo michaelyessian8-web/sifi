@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Downloads both Sifi APKs from GitHub Actions, installs the phone app, and
-# stages the TV APK so it can be sent to the TV over Bluetooth.
-#
-# The APK is never built locally. Everything comes from CI.
+# Downloads both Sifi APKs from GitHub Actions and copies them into the
+# emulated Downloads folder so they can be installed or sent to the TV with
+# any file manager. No APK is built locally and no installer is opened.
 
 REPO="${SIFI_REPO:-michaelyessian8-web/sifi}"
 ARTIFACT_NAME="sifi-debug-apks"
@@ -12,49 +11,39 @@ PHONE_APK_NAME="sifi-repeater-debug.apk"
 TV_APK_NAME="sifi-receiver-debug.apk"
 
 RUN_ID=""
-APK_DIR=""
-PHONE_SERIAL="${ANDROID_SERIAL:-}"
-INSTALL=1
-SHARE="auto"
+DEST=""
 
 usage() {
     cat <<'EOF'
-Download both Sifi APKs, install the phone app, and stage the TV APK for a
-Bluetooth transfer. No local Gradle build is used.
+Download both Sifi APKs and extract them into emulated Downloads.
+
+No local Gradle build is used. The script only downloads and copies files; it
+does not install anything or open a share sheet.
 
 Usage:
   scripts/prepare-apks.sh [options]
 
 Options:
-  --run ID             Download a specific "Build APKs" Actions run.
-  --dir DIR            Save/stage the APKs in DIR.
-  --phone-serial S     Install the phone APK with adb on serial S.
-  --no-install         Download and stage only; do not install the phone APK.
-  --share              Open the Android share sheet for the TV APK.
-  --no-share           Do not open the share sheet; only print the path.
-  -h, --help           Show this help.
+  --run ID    Download a specific "Build APKs" Actions run.
+  --dir DIR   Copy the APKs into DIR instead of Downloads.
+  -h, --help  Show this help.
 
 Defaults:
   - APKs come from the latest successful "Build APKs" run, then the latest
     GitHub release.
-  - On Termux the APKs are staged in shared Downloads when available, the
-    phone APK is opened in the system package installer, and the TV APK is
-    offered in the Android share sheet (choose Bluetooth).
-  - On a computer with one adb device, the phone APK is installed with
-    `adb install`. Otherwise the path and manual steps are printed.
+  - Destination is ~/storage/downloads (Termux shared Downloads), then
+    /sdcard/Download, then ~/Downloads.
+  - Output files:
+      sifi-repeater-debug.apk  (phone app)
+      sifi-receiver-debug.apk  (TV app)
 
 Examples:
   scripts/prepare-apks.sh
-  scripts/prepare-apks.sh --no-share
-  scripts/prepare-apks.sh --phone-serial R58M1234ABC --dir ~/Downloads
-  scripts/prepare-apks.sh --run 49011775837 --no-install
+  scripts/prepare-apks.sh --dir ~/Downloads
+  scripts/prepare-apks.sh --run 49012622687
 
 Set SIFI_REPO=owner/repo to use a fork.
 EOF
-}
-
-is_termux() {
-    [[ -n "${TERMUX_VERSION:-}" || -n "${PREFIX:-}" && "${PREFIX}" == *com.termux* ]]
 }
 
 while [[ $# -gt 0 ]]; do
@@ -66,22 +55,8 @@ while [[ $# -gt 0 ]]; do
             ;;
         --dir)
             [[ $# -ge 2 ]] || { echo "Missing directory after --dir" >&2; exit 2; }
-            APK_DIR="$2"
+            DEST="$2"
             shift
-            ;;
-        --phone-serial)
-            [[ $# -ge 2 ]] || { echo "Missing serial after --phone-serial" >&2; exit 2; }
-            PHONE_SERIAL="$2"
-            shift
-            ;;
-        --no-install)
-            INSTALL=0
-            ;;
-        --share)
-            SHARE=1
-            ;;
-        --no-share)
-            SHARE=0
             ;;
         -h|--help)
             usage
@@ -96,19 +71,22 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-if [[ -z "$APK_DIR" ]]; then
-    if is_termux; then
-        for candidate in "$HOME/storage/downloads" "$HOME/storage/shared/Download"; do
-            if [[ -d "$candidate" ]]; then
-                APK_DIR="$candidate"
-                break
-            fi
-        done
-    fi
-    [[ -n "$APK_DIR" ]] || APK_DIR="$HOME/Downloads"
+if [[ -z "$DEST" ]]; then
+    for candidate in "$HOME/storage/downloads" "/sdcard/Download" "/storage/emulated/0/Download"; do
+        if [[ -d "$candidate" && -w "$candidate" ]]; then
+            DEST="$candidate"
+            break
+        fi
+    done
+    [[ -n "$DEST" ]] || DEST="$HOME/Downloads"
 fi
-mkdir -p "$APK_DIR"
-APK_DIR="$(cd "$APK_DIR" && pwd)"
+
+if ! mkdir -p "$DEST" 2>/dev/null || [[ ! -w "$DEST" ]]; then
+    echo "Cannot write to $DEST" >&2
+    echo "On Termux run 'termux-setup-storage' and approve the prompt, then retry." >&2
+    exit 1
+fi
+DEST="$(cd "$DEST" && pwd)"
 
 TMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sifi-apks.XXXXXX")"
 trap 'rm -rf "$TMP_DIR"' EXIT
@@ -155,7 +133,7 @@ else
         download_from_release || {
             echo "Could not download the APKs." >&2
             echo "Install the GitHub CLI (gh) or download sifi-debug-apks from the" >&2
-            echo "Actions artifact, then install the APKs manually." >&2
+            echo "Actions artifact, then copy the two APK files manually." >&2
             exit 1
         }
     fi
@@ -169,99 +147,28 @@ if [[ -z "$PHONE_APK" || -z "$TV_APK" ]]; then
     exit 1
 fi
 
-cp -f "$PHONE_APK" "$APK_DIR/$PHONE_APK_NAME"
-cp -f "$TV_APK" "$APK_DIR/$TV_APK_NAME"
+cp -f "$PHONE_APK" "$DEST/$PHONE_APK_NAME"
+cp -f "$TV_APK" "$DEST/$TV_APK_NAME"
 
-echo
-echo "Phone APK: $APK_DIR/$PHONE_APK_NAME"
-echo "TV APK:    $APK_DIR/$TV_APK_NAME"
+chmod 644 "$DEST/$PHONE_APK_NAME" "$DEST/$TV_APK_NAME" 2>/dev/null || true
 
-install_phone_apk() {
-    local apk="$1"
+cat <<EOF
 
-    if is_termux; then
-        if command -v termux-open >/dev/null 2>&1; then
-            echo "Opening the phone installer (approve it on this device)…"
-            termux-open --content-type application/vnd.android.package-archive "$apk"
-            return 0
-        fi
-        return 1
-    fi
+Copied both APKs to:
+  $DEST/$PHONE_APK_NAME
+  $DEST/$TV_APK_NAME
 
-    command -v adb >/dev/null 2>&1 || return 1
+Install the phone app:
+  1. Open Downloads (or any file manager) and tap sifi-repeater-debug.apk.
+  2. Allow "Install unknown apps" for the file manager when prompted.
 
-    local -a args=(install -r -d "$apk")
-    if [[ -n "$PHONE_SERIAL" ]]; then
-        args=(-s "$PHONE_SERIAL" "${args[@]}")
-    else
-        local -a devices
-        mapfile -t devices < <(adb devices 2>/dev/null |
-            awk 'NR > 1 && $2 == "device" { print $1 }')
-        if [[ ${#devices[@]} -eq 1 ]]; then
-            args=(-s "${devices[0]}" "${args[@]}")
-        elif [[ ${#devices[@]} -eq 0 ]]; then
-            return 1
-        else
-            echo "More than one adb device is connected; use --phone-serial." >&2
-            printf '  %s\n' "${devices[@]}" >&2
-            return 1
-        fi
-    fi
-
-    echo "Installing the phone APK with adb…"
-    adb "${args[@]}"
-}
-
-if [[ $INSTALL -eq 1 ]]; then
-    if ! install_phone_apk "$APK_DIR/$PHONE_APK_NAME"; then
-        echo
-        echo "The phone APK was not installed automatically." >&2
-        echo "Open this file on the phone and approve the installer:" >&2
-        echo "  $APK_DIR/$PHONE_APK_NAME" >&2
-    fi
-fi
-
-if [[ "$SHARE" == "auto" ]]; then
-    if is_termux && command -v termux-share >/dev/null 2>&1; then
-        SHARE=1
-    else
-        SHARE=0
-    fi
-fi
-
-if [[ $SHARE -eq 1 ]]; then
-    if command -v termux-share >/dev/null 2>&1; then
-        echo
-        echo "Opening the share sheet for the TV APK; choose Bluetooth."
-        termux-share -a send \
-            -c application/vnd.android.package-archive \
-            -t "Send Sifi Receiver to the TV" \
-            "$APK_DIR/$TV_APK_NAME"
-    else
-        echo "termux-share was not found; share the TV APK manually." >&2
-        SHARE=0
-    fi
-fi
-
-if [[ $SHARE -eq 0 ]]; then
-    cat <<EOF
-
-Stage the TV APK for Bluetooth:
+Install the TV app:
   1. Pair the TV with this phone in Bluetooth settings.
-  2. Open the file manager / Downloads app and share
-     $APK_DIR/$TV_APK_NAME
-     with Bluetooth, then choose the TV.
-  3. Accept the file on the TV and install it from Downloads.
+  2. Share sifi-receiver-debug.apk from Downloads with Bluetooth and choose
+     the TV. (The Sifi phone app's "Send receiver APK" button also works.)
+  3. Accept the file on the TV, open Downloads there, tap the APK, and allow
+     "Install unknown apps" for the TV file manager.
 
-On Termux, run 'termux-setup-storage' once if the file is not visible in
-Downloads, or re-run this script with --share after installing termux-api.
+If the files are not visible in Downloads, run 'termux-setup-storage' once
+and retry.
 EOF
-fi
-
-if is_termux && [[ "$APK_DIR" != *"/storage/"* ]]; then
-    cat <<EOF
-
-Note: $APK_DIR is private app storage. Run 'termux-setup-storage' so the
-script can stage APKs in shared Downloads and other apps can open them.
-EOF
-fi

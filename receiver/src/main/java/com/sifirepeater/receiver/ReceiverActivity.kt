@@ -1,0 +1,230 @@
+package com.sifirepeater.receiver
+
+import android.Manifest
+import android.app.Activity
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pDeviceList
+import android.net.wifi.p2p.WifiP2pInfo
+import android.net.wifi.p2p.WifiP2pManager
+import android.os.Build
+import android.os.Bundle
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+class ReceiverActivity : Activity() {
+    private lateinit var manager: WifiP2pManager
+    private lateinit var channel: WifiP2pManager.Channel
+    private lateinit var statusView: TextView
+    private lateinit var peersLayout: LinearLayout
+    private var registered = false
+    private var p2pAvailable = false
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> requestPeers()
+                WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> requestConnectionInfo()
+                WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
+                    val enabled = intent.getIntExtra(
+                        WifiP2pManager.EXTRA_WIFI_STATE,
+                        WifiP2pManager.WIFI_P2P_STATE_DISABLED,
+                    ) == WifiP2pManager.WIFI_P2P_STATE_ENABLED
+                    if (!enabled) statusView.text = "Wi-Fi Direct is disabled on this device."
+                }
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        buildUi()
+        if (!packageManager.hasSystemFeature("android.hardware.wifi.direct")) {
+            statusView.text = "This onn device does not advertise Wi-Fi Direct support."
+            return
+        }
+        val p2pManager = getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+        if (p2pManager == null) {
+            statusView.text = "Wi-Fi Direct service is unavailable on this device."
+            return
+        }
+        manager = p2pManager
+        channel = manager.initialize(this, mainLooper) {
+            statusView.text = "Wi-Fi Direct connection was lost. Reopen this app and scan again."
+        }
+        p2pAvailable = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        registerP2pReceiver()
+    }
+
+    override fun onPause() {
+        unregisterP2pReceiver()
+        super.onPause()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PERMISSION_REQUEST) {
+            if (hasP2pPermission()) {
+                discoverPhones()
+            } else {
+                statusView.text = "Nearby Wi-Fi permission is required to find the phone."
+            }
+        }
+    }
+
+    private fun buildUi() {
+        statusView = TextView(this).apply {
+            text = "Sifi Receiver\nOpen Sifi Repeater on the phone and start its Wi-Fi Direct group."
+            textSize = 22f
+            setPadding(24, 24, 24, 24)
+        }
+        val scanButton = Button(this).apply {
+            text = "Find Sifi phone"
+            setOnClickListener {
+                if (hasP2pPermission()) discoverPhones()
+                else requestPermissions(requiredPermissions(), PERMISSION_REQUEST)
+            }
+        }
+        peersLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 8, 24, 24)
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(statusView)
+            addView(scanButton)
+            addView(peersLayout)
+        }
+        setContentView(ScrollView(this).apply { addView(content) })
+    }
+
+    private fun registerP2pReceiver() {
+        if (registered || !p2pAvailable) return
+        val filter = IntentFilter().apply {
+            addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
+            addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
+            addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
+        }
+        registered = true
+    }
+
+    private fun unregisterP2pReceiver() {
+        if (!registered) return
+        unregisterReceiver(receiver)
+        registered = false
+    }
+
+    private fun discoverPhones() {
+        if (!p2pAvailable) {
+            statusView.text = "Wi-Fi Direct is unavailable on this device."
+            return
+        }
+        statusView.text = "Searching for nearby Wi-Fi Direct devices…"
+        manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                statusView.text = "Searching for nearby Wi-Fi Direct devices…"
+            }
+
+            override fun onFailure(reason: Int) {
+                statusView.text = "Could not search for peers (reason $reason)."
+            }
+        })
+    }
+
+    private fun requestPeers() {
+        if (!p2pAvailable || !hasP2pPermission()) return
+        manager.requestPeers(channel) { devices -> showPeers(devices) }
+    }
+
+    private fun showPeers(devices: WifiP2pDeviceList) {
+        peersLayout.removeAllViews()
+        if (devices.deviceList.isEmpty()) {
+            statusView.text = "No nearby Wi-Fi Direct devices found. Keep the phone's repeater running and scan again."
+            return
+        }
+        statusView.text = "Choose the Sifi phone from nearby devices."
+        devices.deviceList.forEach { device -> addPeerButton(device) }
+    }
+
+    private fun addPeerButton(device: WifiP2pDevice) {
+        val button = Button(this).apply {
+            text = device.deviceName?.takeIf(String::isNotBlank) ?: device.deviceAddress
+            setOnClickListener { connectTo(device) }
+        }
+        peersLayout.addView(button)
+    }
+
+    private fun connectTo(device: WifiP2pDevice) {
+        if (!hasP2pPermission()) {
+            statusView.text = "Nearby Wi-Fi permission is required to connect."
+            return
+        }
+        statusView.text = "Requesting Wi-Fi Direct connection to ${device.deviceName}…"
+        val config = WifiP2pConfig().apply {
+            deviceAddress = device.deviceAddress
+            groupOwnerIntent = 0
+        }
+        manager.connect(channel, config, object : WifiP2pManager.ActionListener {
+            override fun onSuccess() {
+                statusView.text = "Connection requested; waiting for the phone to accept…"
+            }
+
+            override fun onFailure(reason: Int) {
+                statusView.text = "Could not connect to phone (reason $reason)."
+            }
+        })
+    }
+
+    private fun requestConnectionInfo() {
+        if (!p2pAvailable || !hasP2pPermission()) return
+        manager.requestConnectionInfo(channel) { info -> showConnection(info) }
+    }
+
+    private fun showConnection(info: WifiP2pInfo) {
+        if (!info.groupFormed) return
+        if (info.isGroupOwner) {
+            statusView.text = "Connected as Wi-Fi Direct group owner. The onn device should join the phone's group."
+        } else {
+            statusView.text = "Connected to phone over Wi-Fi Direct at ${info.groupOwnerAddress.hostAddress}. Receiver stream transport is not yet available."
+        }
+    }
+
+    private fun hasP2pPermission(): Boolean =
+        requiredPermissions().all {
+            checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun requiredPermissions(): Array<String> =
+        if (Build.VERSION.SDK_INT >= 33) {
+            arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else {
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+
+    companion object {
+        private const val PERMISSION_REQUEST = 70
+    }
+}

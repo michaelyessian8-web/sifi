@@ -3,7 +3,6 @@ package com.sifirepeater
 import java.io.BufferedOutputStream
 import java.io.Closeable
 import java.io.DataInputStream
-import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -12,7 +11,14 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Accepts one receiver connection at a time on the Wi-Fi Direct interface.
+ * Accepts one receiver connection at a time on the cast port.
+ *
+ * The listener binds the wildcard address rather than one guessed interface:
+ * the TV may reach the phone over the Wi-Fi Direct group interface or over
+ * the local-hotspot fallback, and which interface address exists (and is
+ * up) at cast-start time is racy. Binding all interfaces makes the cast
+ * reachable on every network the phone is serving. Only one receiver is
+ * streamed to at a time; a new connection replaces the previous one.
  *
  * Frames are queued per connection and old droppable frames are discarded when
  * the queue fills, so a slow or stalled receiver cannot grow an unbounded
@@ -20,7 +26,6 @@ import java.util.concurrent.atomic.AtomicBoolean
  * after the encoder has already started.
  */
 class CastServer(
-    private val bindAddress: Inet4Address,
     private val onStatus: (String) -> Unit,
     private val onReceiverCount: (Int) -> Unit,
     private val onError: (Exception) -> Unit,
@@ -40,7 +45,7 @@ class CastServer(
         check(listener == null) { "Cast server has already been started" }
         val server = ServerSocket().apply {
             reuseAddress = true
-            bind(InetSocketAddress(bindAddress, SIFI_CAST_PORT), 1)
+            bind(InetSocketAddress(SIFI_CAST_PORT), 8)
         }
         listener = server
         workers.execute { acceptLoop(server) }

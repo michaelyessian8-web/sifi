@@ -7,6 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiManager
 import android.net.wifi.p2p.WifiP2pConfig
 import android.net.wifi.p2p.WifiP2pDevice
 import android.net.wifi.p2p.WifiP2pDeviceList
@@ -26,6 +29,9 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.NetworkInterface
 
 class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     private lateinit var manager: WifiP2pManager
@@ -203,8 +209,10 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             text = "Start smart TV stream"
             visibility = View.GONE
             setOnClickListener {
-                if (groupOwnerHost == null) {
-                    statusView.text = "Connect to the phone's Wi-Fi Direct group first."
+                if (!canAttemptStream()) {
+                    statusView.text =
+                        "Connect to the phone's DIRECT-Sifi Wi-Fi Direct group or " +
+                        "its Sifi hotspot first, then start the stream."
                 } else {
                     prepareVideo()
                 }
@@ -417,10 +425,39 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
 
     private fun showConnection(info: WifiP2pInfo) {
         if (!info.groupFormed) {
+            val wasInP2pGroup = groupOwnerHost != null
             groupOwnerHost = null
             autoScanStarted = false
-            showProxyAddress(null)
-            stopStream("Not connected to the phone's Wi-Fi Direct group.")
+            when {
+                ReceiverPlaybackController.active && !wasInP2pGroup -> {
+                    // Casting over a manually joined Wi-Fi hotspot (no P2P
+                    // group exists in that mode). Playback keeps running
+                    // until the user stops it.
+                    showProxyAddress(dhcpGateway())
+                }
+
+                ReceiverPlaybackController.active -> {
+                    showProxyAddress(null)
+                    stopStream("Not connected to the phone's Wi-Fi Direct group.")
+                }
+
+                isWifiConnected() || wifiInterfaceAddresses().isNotEmpty() -> {
+                    // The TV joined the phone's hotspot by Wi-Fi settings
+                    // instead of Wi-Fi Direct. The receiver can still reach
+                    // the phone at the hotspot gateway on Start.
+                    showProxyAddress(dhcpGateway())
+                    showControls()
+                    statusView.text =
+                        "Joined a Wi-Fi network. If this is the phone's Sifi " +
+                        "hotspot, tap Start smart TV stream; otherwise keep " +
+                        "the phone's DIRECT-Sifi group running and scan again."
+                }
+
+                else -> {
+                    showProxyAddress(null)
+                    stopStream("Not connected to the phone's Wi-Fi Direct group.")
+                }
+            }
             return
         }
         if (info.isGroupOwner) {
@@ -448,8 +485,7 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     }
 
     private fun prepareVideo() {
-        if (groupOwnerHost == null) return
-        if (!hasP2pPermission()) return
+        if (!canAttemptStream()) return
         showVideo()
         if (ReceiverPlaybackController.active) {
             val surface = videoView.holder.surface
@@ -463,14 +499,90 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     }
 
     private fun maybeStartStream() {
-        val host = groupOwnerHost ?: return
         if (!surfaceReady || ReceiverPlaybackController.active) return
+        if (!canAttemptStream()) return
         val surface = videoView.holder.surface
         if (surface == null || !surface.isValid) return
-        ReceiverPlaybackController.start(host, surface)
+        val hosts = phoneHostCandidates()
+        if (hosts.isEmpty()) return
+        ReceiverPlaybackController.start(applicationContext, hosts, surface)
         if (ReceiverPlaybackController.active) {
             startKeepAliveService()
         }
+    }
+
+    /**
+     * Ordered addresses the phone may have on the network the TV joined:
+     * the Wi-Fi Direct group owner first, then the DHCP gateway (the phone
+     * in hotspot mode), then the .1 gateway of each of the TV's own Wi-Fi
+     * subnets, then the well-known group-owner/hotspot defaults. The cast
+     * client tries them in order with retries, so joining either the
+     * DIRECT-Sifi group or the Sifi hotspot works.
+     */
+    private fun phoneHostCandidates(): List<String> {
+        val candidates = LinkedHashSet<String>()
+        groupOwnerHost?.let(candidates::add)
+        dhcpGateway()?.let(candidates::add)
+        val locals = wifiInterfaceAddresses()
+            .ifEmpty { addressesOf(upInterfaces()) }
+        for (address in locals) {
+            val bytes = address.address?.copyOf() ?: continue
+            if (bytes.size != 4) continue
+            bytes[3] = 1
+            runCatching { InetAddress.getByAddress(bytes) }
+                .getOrNull()?.hostAddress?.let(candidates::add)
+        }
+        candidates.add("192.168.49.1")
+        candidates.add("192.168.43.1")
+        return candidates.toList()
+    }
+
+    private fun canAttemptStream(): Boolean =
+        groupOwnerHost != null || isWifiConnected() || wifiInterfaceAddresses().isNotEmpty()
+
+    private fun isWifiConnected(): Boolean {
+        val connectivity =
+            getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val network = connectivity.activeNetwork ?: return false
+        val capabilities = connectivity.getNetworkCapabilities(network) ?: return false
+        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun dhcpGateway(): String? {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val connectivity =
+                getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val server = connectivity?.activeNetwork?.let { network ->
+                connectivity.getLinkProperties(network)?.dhcpServerAddress
+            }
+            if (server is Inet4Address) {
+                server.hostAddress?.let { return it }
+            }
+        }
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val gateway = runCatching { wifi?.dhcpInfo?.gateway ?: 0 }.getOrDefault(0)
+        return if (gateway != 0) formatIpv4(gateway) else null
+    }
+
+    private fun formatIpv4(ip: Int): String =
+        "%d.%d.%d.%d".format(ip and 0xFF, (ip shr 8) and 0xFF, (ip shr 16) and 0xFF, (ip shr 24) and 0xFF)
+
+    private fun upInterfaces(): List<NetworkInterface> =
+        runCatching { NetworkInterface.getNetworkInterfaces()?.toList().orEmpty() }
+            .getOrDefault(emptyList())
+            .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
+
+    private fun addressesOf(interfaces: List<NetworkInterface>): List<Inet4Address> =
+        interfaces.flatMap { it.inetAddresses.toList() }
+            .filterIsInstance<Inet4Address>()
+            .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isAnyLocalAddress }
+
+    private fun wifiInterfaceAddresses(): List<Inet4Address> {
+        val prefixes = listOf("p2p", "wlan", "ap", "softap")
+        return addressesOf(upInterfaces().filter { iface ->
+            prefixes.any { iface.name.startsWith(it, ignoreCase = true) }
+        })
     }
 
     private fun showProxyAddress(host: String?) {
@@ -525,9 +637,9 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
         videoView.visibility = View.GONE
         stopButton.visibility = View.GONE
         streamButton.visibility =
-            if (groupOwnerHost == null) View.GONE else View.VISIBLE
+            if (canAttemptStream()) View.VISIBLE else View.GONE
         networkButton.visibility =
-            if (groupOwnerHost == null) View.GONE else View.VISIBLE
+            if (groupOwnerHost == null && dhcpGateway() == null) View.GONE else View.VISIBLE
     }
 
     private fun startKeepAliveService() {

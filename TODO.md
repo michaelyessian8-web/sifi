@@ -36,6 +36,15 @@ behavior still needs validation on the exact phone and onn model.
   **Restart access point** button.
 - [x] Add `scripts/prepare-apks.sh --watch` so Downloads are overwritten
   automatically after each successful push build.
+- [x] Fix receiver "No route to host" on connect: bind cast sockets to the
+  network whose subnet contains the phone (Wi-Fi Direct/hotspot), try
+  candidate phone addresses (group owner, DHCP gateway, subnet gateways)
+  with retries, bind the phone cast listener to all interfaces, and let
+  the receiver cast over a manually joined `Sifi` hotspot as well as
+  Wi-Fi Direct. The TV's default route/internet is never altered.
+- [ ] Retest the cast on the target phone/onn after the "No route to host"
+  fix: join `DIRECT-Sifi` (or the `Sifi` hotspot fallback), start the cast,
+  and confirm video/audio; note the exact address the receiver connects to.
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test Bluetooth pairing/transfer and whether the onn firmware exposes a
   Downloads/file-manager package installer for the received APK.

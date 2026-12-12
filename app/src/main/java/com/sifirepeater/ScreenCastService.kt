@@ -140,11 +140,11 @@ class ScreenCastService : Service() {
             fail("Screen capture permission data is missing.")
             return
         }
-        val bindAddress = findP2pAddress()
-        if (bindAddress == null) {
-            fail("The Wi-Fi Direct interface is not available. Start the repeater group first.")
-            return
-        }
+        // The cast listener binds all interfaces, so casting can start even
+        // before the access-point interface has an address; the TV reaches
+        // the phone as soon as it joins the group/hotspot. The AP address is
+        // still looked up for the status display.
+        val displayAddress = findP2pAddress()
 
         val projectionManager = getSystemService(MediaProjectionManager::class.java)
         val mediaProjection = projectionManager.getMediaProjection(resultCode, resultData)
@@ -156,7 +156,6 @@ class ScreenCastService : Service() {
         mediaProjection.registerCallback(projectionCallback, mainHandler)
 
         val server = CastServer(
-            bindAddress = bindAddress,
             onStatus = { message -> mainHandler.post { updateStatus(message, broadcast = true) } },
             onReceiverCount = { count ->
                 mainHandler.post {
@@ -191,8 +190,13 @@ class ScreenCastService : Service() {
         acquireWakeLock()
         startAudioIfAvailable(mediaProjection)
         updateStatus(
-            "Screen cast is live at ${bindAddress.hostAddress}:$SIFI_CAST_PORT. " +
-                "Waiting for a receiver.",
+            if (displayAddress != null) {
+                "Screen cast is live at ${displayAddress.hostAddress}:$SIFI_CAST_PORT. " +
+                    "Waiting for a receiver."
+            } else {
+                "Screen cast is live on all interfaces. Waiting for a receiver; " +
+                    "start the repeater access point so the TV can join."
+            },
             broadcast = true,
         )
     }

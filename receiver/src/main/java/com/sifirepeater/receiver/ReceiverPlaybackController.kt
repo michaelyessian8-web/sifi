@@ -1,5 +1,6 @@
 package com.sifirepeater.receiver
 
+import android.content.Context
 import android.view.Surface
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -36,12 +37,18 @@ object ReceiverPlaybackController {
         listeners.remove(listener)
     }
 
-    fun start(host: String, surface: Surface) {
+    fun start(context: Context, hosts: List<String>, surface: Surface) {
         val newClient = synchronized(lock) {
             if (client != null || active) return
             active = true
-            status = "Connecting to phone at $host:$SIFI_CAST_PORT…"
-            CastClient(host, surface, ::updateStatus, ::onClientStopped).also {
+            status = "Connecting to phone at ${hosts.firstOrNull() ?: "…"}:$SIFI_CAST_PORT…"
+            CastClient(
+                context.applicationContext,
+                hosts,
+                surface,
+                ::updateStatus,
+                ::onClientStopped,
+            ).also {
                 client = it
             }
         }

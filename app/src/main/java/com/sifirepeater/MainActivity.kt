@@ -82,6 +82,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this, "phone")
         buildUi()
         signalMonitor = WifiSignalMonitor(this, ::updateSignal)
 
@@ -188,8 +189,12 @@ class MainActivity : Activity() {
             putExtra(CastServiceContract.EXTRA_RESULT_CODE, resultCode)
             putExtra(CastServiceContract.EXTRA_RESULT_DATA, data)
         }
-        startForegroundService(intent)
-        castStatusView.text = "Starting screen cast…"
+        val started = runCatching { startForegroundService(intent) }
+        castStatusView.text = if (started.isSuccess) {
+            "Starting screen cast…"
+        } else {
+            "Could not start screen cast: ${started.exceptionOrNull()?.message ?: "Android refused"}"
+        }
     }
 
     private fun buildUi() {
@@ -337,11 +342,17 @@ class MainActivity : Activity() {
     }
 
     private fun startRepeater() {
-        startForegroundService(
-            Intent(this, RepeaterService::class.java)
-                .setAction(RepeaterServiceContract.ACTION_START),
-        )
-        statusView.text = "Starting repeater…"
+        val started = runCatching {
+            startForegroundService(
+                Intent(this, RepeaterService::class.java)
+                    .setAction(RepeaterServiceContract.ACTION_START),
+            )
+        }
+        statusView.text = if (started.isSuccess) {
+            "Starting repeater…"
+        } else {
+            "Could not start repeater: ${started.exceptionOrNull()?.message ?: "Android refused"}"
+        }
     }
 
     private fun stopRepeater() {

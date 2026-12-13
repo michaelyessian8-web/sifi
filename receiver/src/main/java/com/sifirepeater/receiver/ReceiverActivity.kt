@@ -110,6 +110,7 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this, "receiver")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         buildUi()
         ReceiverPlaybackController.addListener(this)
@@ -549,7 +550,7 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
     }
 
     @Suppress("DEPRECATION")
-    private fun dhcpGateway(): String? {
+    private fun dhcpGateway(): String? = runCatching {
         if (Build.VERSION.SDK_INT >= 31) {
             val connectivity =
                 getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -561,9 +562,9 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             }
         }
         val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val gateway = runCatching { wifi?.dhcpInfo?.gateway ?: 0 }.getOrDefault(0)
-        return if (gateway != 0) formatIpv4(gateway) else null
-    }
+        val gateway = wifi?.dhcpInfo?.gateway ?: 0
+        if (gateway != 0) formatIpv4(gateway) else null
+    }.getOrNull()
 
     private fun formatIpv4(ip: Int): String =
         "%d.%d.%d.%d".format(ip and 0xFF, (ip shr 8) and 0xFF, (ip shr 16) and 0xFF, (ip shr 24) and 0xFF)
@@ -574,7 +575,9 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
             .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
 
     private fun addressesOf(interfaces: List<NetworkInterface>): List<Inet4Address> =
-        interfaces.flatMap { it.inetAddresses.toList() }
+        interfaces.flatMap { iface ->
+            runCatching { iface.inetAddresses.toList() }.getOrDefault(emptyList())
+        }
             .filterIsInstance<Inet4Address>()
             .filter { !it.isLoopbackAddress && !it.isLinkLocalAddress && !it.isAnyLocalAddress }
 
@@ -644,10 +647,16 @@ class ReceiverActivity : Activity(), ReceiverPlaybackController.Listener {
 
     private fun startKeepAliveService() {
         if (!ReceiverPlaybackController.active) return
-        startForegroundService(
-            Intent(this, ReceiverKeepAliveService::class.java)
-                .setAction(ReceiverKeepAliveService.ACTION_START),
-        )
+        // Android 14+ requires a connected-device runtime permission for
+        // the connectedDevice foreground-service type; without it the
+        // service (and process) would be killed with a SecurityException.
+        if (Build.VERSION.SDK_INT >= 34 && !hasP2pPermission()) return
+        runCatching {
+            startForegroundService(
+                Intent(this, ReceiverKeepAliveService::class.java)
+                    .setAction(ReceiverKeepAliveService.ACTION_START),
+            )
+        }
     }
 
     private fun hasP2pPermission(): Boolean =

@@ -45,6 +45,17 @@ behavior still needs validation on the exact phone and onn model.
 - [ ] Retest the cast on the target phone/onn after the "No route to host"
   fix: join `DIRECT-Sifi` (or the `Sifi` hotspot fallback), start the cast,
   and confirm video/audio; note the exact address the receiver connects to.
+- [x] Stop crashes during use: guard every `startForeground` /
+  `startForegroundService` call (Android 14+ `connectedDevice` permission
+  refusals now stop the service cleanly instead of killing the process),
+  restore the receiver's permission gate for its keep-alive service, harden
+  network-interface enumeration, and record uncaught exceptions to
+  `sifi-phone-crash-*.txt` / `sifi-receiver-crash-*.txt` in Downloads via
+  MediaStore so crashes are diagnosable without adb/logcat.
+- [ ] Reproduce the reported crash on hardware with the crash-logging build
+  and read the stack trace from Downloads (`sifi-phone-crash-*.txt` for the
+  phone app, `sifi-receiver-crash-*.txt` for the TV app); note which app
+  crashes and what action triggers it.
 - [ ] Test sideloading and Wi-Fi Direct support on the exact onn model.
 - [ ] Test Bluetooth pairing/transfer and whether the onn firmware exposes a
   Downloads/file-manager package installer for the received APK.

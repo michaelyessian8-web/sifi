@@ -60,6 +60,7 @@ class RepeaterService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this, "phone")
         notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager?.createNotificationChannel(
             NotificationChannel(
@@ -113,7 +114,7 @@ class RepeaterService : Service() {
                 return START_NOT_STICKY
             }
             RepeaterServiceContract.ACTION_RESTART -> {
-                promoteToForeground()
+                if (!promoteToForeground()) return START_NOT_STICKY
                 if (!RepeaterRuntimeState.running) {
                     startRepeater()
                 } else {
@@ -128,7 +129,7 @@ class RepeaterService : Service() {
                 }
             }
             RepeaterServiceContract.ACTION_START, null -> {
-                promoteToForeground()
+                if (!promoteToForeground()) return START_NOT_STICKY
                 startRepeater()
             }
         }
@@ -138,7 +139,7 @@ class RepeaterService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        controller.close()
+        if (::controller.isInitialized) controller.close()
         releaseWakeLock()
         RepeaterRuntimeState.running = false
         RepeaterRuntimeState.endpoint = null
@@ -202,17 +203,35 @@ class RepeaterService : Service() {
         )
     }
 
-    private fun promoteToForeground() {
+    /**
+     * Returns false (and stops the service) instead of crashing the process
+     * when Android refuses the foreground promotion — e.g. a
+     * SecurityException for the connectedDevice type on Android 14+.
+     */
+    private fun promoteToForeground(): Boolean {
         val notification = buildNotification(lastStatus)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val promoted = runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
         }
+        if (promoted.isFailure) {
+            updateStatus(
+                "Android refused the repeater foreground service " +
+                    "(${promoted.exceptionOrNull()?.message ?: "security restriction"}); " +
+                    "open Sifi Repeater and tap Start repeater again.",
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            return false
+        }
+        return true
     }
 
     private fun buildNotification(message: String): Notification {

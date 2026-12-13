@@ -27,6 +27,7 @@ class ReceiverKeepAliveService : Service(), ReceiverPlaybackController.Listener 
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this, "receiver")
         notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager?.createNotificationChannel(
             NotificationChannel(
@@ -86,14 +87,22 @@ class ReceiverKeepAliveService : Service(), ReceiverPlaybackController.Listener 
     private fun promoteToForeground() {
         if (shuttingDown) return
         val notification = buildNotification(ReceiverPlaybackController.status)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        val promoted = runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }
+        if (promoted.isFailure) {
+            // Android 14+ refuses the connectedDevice type without a
+            // connected-device runtime permission. Shut down cleanly
+            // instead of crashing the process with a SecurityException.
+            shutdown()
         }
     }
 

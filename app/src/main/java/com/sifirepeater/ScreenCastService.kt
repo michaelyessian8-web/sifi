@@ -79,6 +79,7 @@ class ScreenCastService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this, "phone")
         notificationManager = getSystemService(NotificationManager::class.java)
         notificationManager?.createNotificationChannel(
             NotificationChannel(
@@ -98,7 +99,10 @@ class ScreenCastService : Service() {
                 stopCasting("Screen cast stopped.", stopService = true)
             }
             CastServiceContract.ACTION_START -> {
-                promoteToForeground()
+                if (!promoteToForeground()) {
+                    fail("Android refused the screen-cast foreground service; cast not started.")
+                    return START_NOT_STICKY
+                }
                 startCasting(intent)
             }
         }
@@ -348,20 +352,27 @@ class ScreenCastService : Service() {
         }
     }
 
-    private fun promoteToForeground() {
+    /**
+     * Returns false instead of crashing the process when Android refuses
+     * the foreground promotion (e.g. a SecurityException for the
+     * mediaProjection type); the caller then fails the cast cleanly.
+     */
+    private fun promoteToForeground(): Boolean {
         val notification = buildNotification(lastStatus)
-        if (Build.VERSION.SDK_INT >= 29) {
-            // Playback audio is captured through MediaProjection, which is
-            // covered by the mediaProjection foreground-service type. The
-            // microphone type is for microphone access, not playback capture.
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
-        }
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 29) {
+                // Playback audio is captured through MediaProjection, which is
+                // covered by the mediaProjection foreground-service type. The
+                // microphone type is for microphone access, not playback capture.
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        }.isSuccess
     }
 
     private fun buildNotification(message: String): Notification {
